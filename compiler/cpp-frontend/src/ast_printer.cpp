@@ -124,6 +124,8 @@ void printNode(const Node* node, std::ostream& output, int depth) {
     }
     case NodeKind::EmptyStatement:
     case NodeKind::ErrorStatement:
+    case NodeKind::BreakStatement:
+    case NodeKind::ContinueStatement:
         heading(*node, output, depth);
         break;
     case NodeKind::AssignmentExpression: {
