@@ -4,7 +4,7 @@ OptiQ has two deliberately independent C++17 frontends. The primary product is
 the C/C++ common-subset compiler; the original academic mini-language compiler
 remains independently buildable and testable.
 
-## Frontend Separation
+## Frontend separation
 
 ```text
 Primary C/C++ source (.cpp)                Academic source (.mc / .txt)
@@ -23,58 +23,73 @@ C/C++ token adapter                           Mini typed AST
 C/C++ Bison parser                     Symbol table + semantic analysis
           │                                        │
           ▼                                        ▼
-Preliminary C/C++ AST                           Three Address Code
+Typed C/C++ AST + visitor                          Three Address Code
           │
           ├── AST printer
-          └── Future semantics → IR → optimization → backend
+          ▼
+Scoped symbol table + semantic analysis
+          │
+          ├── Located SEM diagnostics
+          └── Future Week 5 IR → optimization → backend
 ```
 
 The two CMake projects produce separate executables, `optiq_cpp` and
-`optiq_cli`. No generated Flex/Bison source, grammar symbol, AST, or mutable
-scanner state is shared. Only the academic frontend currently performs semantic
-analysis and TAC generation.
+`optiq_cli`. No generated Flex/Bison source, grammar symbol, AST, symbol table,
+or mutable scanner state is shared. The academic pipeline remains unchanged.
 
-## Primary C/C++ Frontend
+## Primary C/C++ frontend
+
+Paths below are relative to `compiler/cpp-frontend/`.
 
 | Module | Files | Responsibility |
 | --- | --- | --- |
-| Public token model | `include/optiq/cpp/token.hpp` | Explicit token types, lexemes, and one-based source locations. |
-| Public diagnostics | `include/optiq/cpp/diagnostics.hpp` | Located lexical and syntax error records. |
+| Public token model | `include/optiq/cpp/token.hpp` | Explicit token types, lexemes, filenames, and one-based source ranges. |
+| Public diagnostics | `include/optiq/cpp/diagnostics.hpp` | Located lexical/syntax errors and structured semantic diagnostics with related locations. |
 | Public lexer API | `include/optiq/cpp/lexer.hpp` | Source string to tokens plus lexical diagnostics. |
 | Flex rules | `src/lexer.l` | Longest-match tokens, literals, comments, preprocessor lines, and exclusive states. |
 | Scanner state | `src/scanner_state.*` | Reentrant location tracking, keyword classification, literal validation, and diagnostics. |
 | Scanner driver | `src/lexer.cpp` | Initializes/destroys Flex safely and returns independent results. |
 | Public parser API | `include/optiq/cpp/parser.hpp` | `ParseResult` with owned AST and separate lexical/syntax diagnostics. |
-| Bison grammar | `src/parser.y` | Subset CFG, precedence levels, declarations, statements, streams, AST construction, and recovery. |
-| Token adapter/parser driver | `src/parser.cpp` | Maps Flex tokens to Bison symbols, supplies EOF locations, and runs parsing. |
+| Bison grammar | `src/parser.y` | Subset CFG, precedence, declarations, statements, streams, AST construction, and recovery. |
+| Token adapter/parser driver | `src/parser.cpp` | Maps Flex tokens to Bison symbols, supplies ranges/EOF, and applies source filenames. |
 | Parser context | `src/parser_context.hpp` | Token cursor, EOF location, AST result, and syntax diagnostics. |
-| AST model | `include/optiq/cpp/ast.hpp`, `src/ast.cpp` | Typed extensible nodes, source locations, and `unique_ptr` ownership. |
+| AST model and visitor | `include/optiq/cpp/ast.hpp`, `src/ast.cpp` | Typed nodes, `unique_ptr` ownership, const visitor dispatch, and source ranges. |
 | AST printer | `include/optiq/cpp/ast_printer.hpp`, `src/ast_printer.cpp` | Stable indented tree with node details and locations. |
+| Type system | `include/optiq/cpp/type.hpp`, `src/type.cpp` | Value types, internal string/error types, promotion, and conversion rules. |
+| Symbol table | `include/optiq/cpp/symbol_table.hpp`, `src/symbol_table.cpp` | Variables/functions/parameters, nested scopes, lookup, and table output. |
+| Semantic analyzer | `include/optiq/cpp/semantic.hpp`, `src/semantic.cpp` | AST visitor for declarations, names, calls, types, returns, conditions, and loop context. |
 | Token names | `src/token.cpp` | Stable uppercase names for token output and tests. |
-| CLI | `src/cli.cpp` | `--tokens`, `--parse`, `--ast`, file/stdin input, diagnostics, and exit codes. |
+| CLI | `src/cli.cpp` | Tokens, parse, AST, symbols, semantic, check, file/stdin input, and exit codes. |
 
-Paths in this table are relative to `compiler/cpp-frontend/`. See
-[parser-design.md](parser-design.md) for the integration details.
+See [ast-design.md](ast-design.md), [symbol-table.md](symbol-table.md), and
+[semantic-analysis.md](semantic-analysis.md) for phase contracts and rules.
 
-### C/C++ Design Decisions
+### C/C++ design decisions
 
 - **Reentrant scanner and parser.** Each parse owns its token vector, parser
   context, diagnostics, and AST. No global result data is shared.
-- **Unchanged Week 2 scanner.** Bison consumes the existing `LexResult` token
-  vector through a small adapter instead of requiring invasive Flex changes.
-- **Separate C/C++ AST.** The mini AST encodes another language and is not
-  reused. C/C++ nodes use `std::unique_ptr` and preserve source locations.
-- **Explicit grammar hierarchy.** Precedence and associativity are encoded by
-  expression nonterminals; dangling `else` has explicit precedence.
+- **Existing token stream retained.** Bison consumes `LexResult` through a small
+  adapter instead of requiring invasive Flex changes.
+- **Memory-safe, separate AST.** C/C++ nodes use `std::unique_ptr`, virtual
+  destruction, and no owning raw pointers. The mini AST encodes another language
+  and is not reused.
+- **Extensible const traversal.** Concrete nodes dispatch to `ASTVisitor`.
+  Semantic inferred types live outside the AST, preserving its structure for
+  future IR generation.
+- **Two-pass global semantic registration.** Function signatures are known
+  before bodies are analyzed, so source order does not restrict calls.
+- **Explicit grammar and type rules.** Precedence is encoded by nonterminals;
+  conversions and operand rules are documented rather than treating all types as
+  interchangeable.
 - **Explicit unsupported behavior.** Invalid numbers, escapes, directives,
-  tokens, and unsupported syntax produce diagnostics rather than silent
+  tokens, syntax, names, and types produce diagnostics rather than silent
   reinterpretation.
 - **Limited preprocessor nodes.** Supported `#include`/`#define` lines remain
   single tokens and AST leaves; no inclusion or expansion occurs.
 - **Failure has no public partial AST.** Recovery helps inspect later statements,
   but `ParseResult::success()` remains false and the result program stays null.
 
-## Academic Mini-Language Frontend
+## Academic mini-language frontend
 
 The existing `.mc` pipeline remains source → Flex lexer → Bison parser → AST →
 semantic analysis → TAC. Its module responsibilities are unchanged:
@@ -93,49 +108,47 @@ The formal grammar and semantic rules remain in
 [language-spec.md](language-spec.md), and the academic report remains in
 [project-report.md](project-report.md).
 
-## Error Models
+## Error models
 
 | Executable/mode | Exit code | Meaning |
 | --- | --- | --- |
-| `optiq_cpp` | `0` | Requested tokenization, parsing, or AST printing succeeded |
+| `optiq_cpp` | `0` | Requested tokenization, parsing, AST printing, or semantic validation succeeded |
 | `optiq_cpp` | `2` | One or more lexical or syntax diagnostics |
+| `optiq_cpp` | `3` | One or more C/C++ semantic errors |
 | `optiq_cpp` | `1` | Command-line, file-I/O, or internal error |
 | `optiq_cli` | `0` | Mini-language program compiled to TAC |
 | `optiq_cli` | `2` | Mini-language lexical or syntax error |
 | `optiq_cli` | `3` | Mini-language semantic error |
 | `optiq_cli` | `1` | Internal compiler error |
 
-The C/C++ parser is not invoked after lexical failure. Syntax diagnostics use
-`source:line:column: syntax error: ...`; token mode retains its Week 2 diagnostic
-format.
+The C/C++ parser is not invoked after lexical failure. Semantic analysis is not
+invoked after lexical/syntax failure. Semantic diagnostics use
+`source:line:column: error[SEMnnn]: ...`, with optional related-declaration
+notes. Token mode retains its Week 2 diagnostic format.
 
-## Testing Layers
+## Testing layers
 
-1. **C/C++ lexer categories:** eighteen entries cover every requested lexical
-   category, positive and negative behavior, and exact locations.
-2. **C/C++ positive parser tests:** twenty-three entries cover the documented
-   translation-unit, declaration, expression, control-flow, function, stream,
-   include, and namespace syntax.
-3. **C/C++ negative parser tests:** twelve entries require rejection and located
-   diagnostics for malformed syntax.
-4. **C/C++ structural tests:** five entries inspect precedence, assignment
-   associativity, AST locations/printing, recovery, and `void` restrictions.
-5. **C/C++ CLI acceptance:** six entries cover tokens, lexical errors, parse,
-   AST, syntax errors, and help.
-6. **Academic tests:** thirteen unit, golden, and CLI entries remain unchanged.
+1. Eighteen C/C++ lexer categories.
+2. Twenty-three positive and twelve negative parser tests.
+3. Five Week 3 structural AST/type/recovery tests.
+4. Twelve Week 4 visitor/AST structure tests.
+5. Twenty-six Week 4 semantic acceptance/rejection tests.
+6. Ten Week 4 symbol/scope tests.
+7. Ten C/C++ CLI tests, including all four semantic commands.
+8. Thirteen unchanged academic unit, golden, and CLI tests.
 
 The suites run separately with `make test-cpp` and `make test-mini`, or together
 with `make test`.
 
-## Build Architecture
+## Build architecture
 
 `compiler/CMakeLists.txt` remains the standalone academic project.
 `compiler/cpp-frontend/CMakeLists.txt` is the standalone C/C++ project. The root
 Makefile supplies convenience targets but does not create a dependency between
-either compiler.
+either compiler. CMake generates scanner/parser sources inside the selected
+build directory.
 
-CMake generates scanner/parser sources inside the selected build directory. The
-verified Week 3 environment is GNU C++ 12.2, Flex 2.6.4, Bison 3.8.2, CMake
-3.25.1 on Linux. Windows PowerShell commands use win_flex/win_bison with MinGW
-Makefiles; a separate native run is required before claiming Windows
+The verified Week 4 environment is GNU C++ 12.2, Flex 2.6.4, Bison 3.8.2, and
+CMake 3.25.1 on Linux. Windows PowerShell commands use win_flex/win_bison with
+MinGW Makefiles; a separate native run is required before claiming Windows
 verification.

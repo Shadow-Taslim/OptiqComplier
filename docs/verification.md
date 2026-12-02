@@ -1,5 +1,48 @@
 # Verification Record
 
+## Week 4 AST and Semantic Verification
+
+**Date:** 3 December 2026
+
+**Milestone:** C/C++ AST visitor/ranges, scoped symbols, type checking, semantic diagnostics, and CLI
+
+**Result:** **PASS — 13/13 academic tests and 116/116 C/C++ tests**
+
+**Source base:** `main` commit `c94ce3a02022598296599ec2d98730d471409026`
+
+**Development branch:** `week4-semantic-analysis`; normal commits only, with no force-push or branch deletion.
+
+Before editing, the fresh `main` checkout passed 13/13 academic and 64/64 C/C++
+tests. After implementation, `make test` rebuilt both independent projects and
+executed every test. The final C/C++ suite contains 18 lexer tests, 40 Week 3
+parser/structural tests, 12 Week 4 AST visitor/structure tests, 26 semantic
+tests, 10 symbol/scope tests, and 10 CLI tests.
+
+Environment: GNU C++ 12.2.0, Flex 2.6.4, Bison 3.8.2, CMake 3.25.1, Linux.
+
+### Executed command
+
+```sh
+make test
+```
+
+### Actual results
+
+| Check | Expected | Actual | Result |
+| --- | --- | --- | --- |
+| Academic regression | All existing tests remain passing | `100% tests passed, 0 tests failed out of 13` | PASS |
+| C/C++ regression and Week 4 tests | All lexer/parser/AST/semantic/symbol/CLI tests pass | `100% tests passed, 0 tests failed out of 116` | PASS |
+| Bison grammar | No conflicts | Bison completed without conflict warnings | PASS |
+| Strict/sanitizer build | No warnings, ASan/UBSan errors, or test failures | Warning-free rebuild; `116/116` tests passed | PASS |
+| Valid semantic sample | Exit 0; all frontend stages succeed | `05-semantic-valid.cpp` passed `--check` | PASS |
+| Invalid semantic sample | Exit 3; stable located errors | `06-semantic-errors.cpp` emitted `SEM002` and independent errors | PASS |
+| AST structure | Actual visitor traversal and ranges | 12/12 structural AST tests passed | PASS |
+| Scope and symbols | Global/function/block rules | 10/10 symbol tests passed | PASS |
+| Semantic rules | Valid acceptance and coded rejection | 26/26 semantic tests passed | PASS |
+
+No native Windows build was executed. Every new test's input, expected result,
+actual result, and status is listed in [week4-completion.md](week4-completion.md).
+
 ## Week 3 Parser Verification
 
 **Date:** 28 November 2026
@@ -88,7 +131,7 @@ actual result, and status is listed in [week2-completion.md](week2-completion.md
 ## Historical Academic Verification
 
 **Date:** 26 November 2026  
-**Milestone:** Complete compiler front-end + TAC for the course-specified language
+**Milestone:** Complete compiler front-end + TAC for the course-specified language  
 **Result:** **PASS — clean configure/build, conflict-free grammar, 13/13 automated tests**  
 **Verified GitHub revision:** `3525ef2948af4ca7f0fb89209c0bbb4510efa9ac` (`main`)
 

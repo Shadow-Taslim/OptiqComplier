@@ -7,23 +7,28 @@
 #include "optiq/cpp/ast_printer.hpp"
 #include "optiq/cpp/lexer.hpp"
 #include "optiq/cpp/parser.hpp"
+#include "optiq/cpp/semantic.hpp"
+#include "optiq/cpp/symbol_table.hpp"
 
 namespace {
 
-enum class Mode { Tokens, Parse, Ast };
+enum class Mode { Tokens, Parse, Ast, Symbols, Semantic, Check };
 
 void printUsage(std::ostream& output) {
-    output << "Usage: optiq_cpp [--tokens|--parse|--ast] <source-file>\n"
-              "       optiq_cpp [--tokens|--parse|--ast] < source-file\n"
+    output << "Usage: optiq_cpp [--tokens|--parse|--ast|--symbols|--semantic|--check] <source-file>\n"
+              "       optiq_cpp [--tokens|--parse|--ast|--symbols|--semantic|--check] < source-file\n"
               "\n"
               "Process the documented OptiQ C/C++ common subset.\n"
-              "Parsing builds a preliminary AST; no semantic analysis or code generation is performed.\n"
+              "Semantic analysis is a separate phase after successful parsing.\n"
               "\n"
               "Options:\n"
-              "  --tokens  Display the token table (the default output mode)\n"
-              "  --parse   Validate syntax and report lexer/parser status\n"
-              "  --ast     Parse and print the preliminary AST\n"
-              "  --help    Display this help text\n";
+              "  --tokens   Display the token table (the default output mode)\n"
+              "  --parse    Validate syntax and report lexer/parser status\n"
+              "  --ast      Parse and print the AST\n"
+              "  --symbols  Run semantic analysis and print the scoped symbol table\n"
+              "  --semantic Run semantic analysis and display diagnostics\n"
+              "  --check    Run the complete frontend through semantic validation\n"
+              "  --help     Display this help text\n";
 }
 
 void printTokens(const std::vector<optiq::cpp::Token>& tokens) {
@@ -40,12 +45,27 @@ void printTokens(const std::vector<optiq::cpp::Token>& tokens) {
 
 void printDiagnostic(const std::string& sourceName, const char* category,
                      const optiq::cpp::Diagnostic& diagnostic) {
-    std::cerr << sourceName << ':' << diagnostic.line << ':' << diagnostic.column
+    const std::string& file = diagnostic.filename.empty() ? sourceName : diagnostic.filename;
+    std::cerr << file << ':' << diagnostic.line << ':' << diagnostic.column
               << ": " << category << ": " << diagnostic.message << '\n';
 }
 
+void printSemanticDiagnostic(const std::string& sourceName,
+                             const optiq::cpp::Diagnostic& diagnostic) {
+    const std::string& file = diagnostic.filename.empty() ? sourceName : diagnostic.filename;
+    std::cerr << file << ':' << diagnostic.line << ':' << diagnostic.column << ": error["
+              << diagnostic.code << "]: " << diagnostic.message << '\n';
+    if (!diagnostic.related.message.empty()) {
+        const std::string& relatedFile = diagnostic.related.filename.empty()
+            ? file : diagnostic.related.filename;
+        std::cerr << relatedFile << ':' << diagnostic.related.line << ':'
+                  << diagnostic.related.column << ": note: "
+                  << diagnostic.related.message << '\n';
+    }
+}
+
 int runParser(const std::string& source, const std::string& sourceName, Mode mode) {
-    const auto result = optiq::cpp::parse(source);
+    const auto result = optiq::cpp::parse(source, sourceName);
     for (const auto& diagnostic : result.lexicalDiagnostics) {
         printDiagnostic(sourceName, "lexical error", diagnostic);
     }
@@ -61,6 +81,9 @@ int runParser(const std::string& source, const std::string& sourceName, Mode mod
                   << "Parser: "
                   << (result.lexicalDiagnostics.empty() ? "FAILED" : "NOT RUN") << '\n'
                   << "AST: NOT GENERATED\n";
+        if (mode == Mode::Symbols || mode == Mode::Semantic || mode == Mode::Check) {
+            std::cout << "Symbol Table: NOT GENERATED\nSemantic Analysis: NOT RUN\n";
+        }
         return 2;
     }
 
@@ -69,13 +92,41 @@ int runParser(const std::string& source, const std::string& sourceName, Mode mod
         return 0;
     }
 
+    if (mode == Mode::Parse) {
+        std::cout << "OptiQ Compiler\n\n"
+                  << "Source: " << sourceName << '\n'
+                  << "Lexer: SUCCESS\n"
+                  << "Parser: SUCCESS\n"
+                  << "AST: GENERATED\n\n"
+                  << "Syntax analysis completed successfully.\n";
+        return 0;
+    }
+
+    optiq::cpp::SemanticAnalyzer analyzer;
+    const bool semanticSuccess = analyzer.analyze(*result.program, sourceName);
+    for (const auto& diagnostic : analyzer.diagnostics()) {
+        printSemanticDiagnostic(sourceName, diagnostic);
+    }
+
+    if (mode == Mode::Symbols) {
+        optiq::cpp::printSymbolTable(analyzer.symbolTable(), std::cout);
+        std::cout << "\nSemantic Analysis: " << (semanticSuccess ? "SUCCESS" : "FAILED") << '\n';
+        return semanticSuccess ? 0 : 3;
+    }
+
     std::cout << "OptiQ Compiler\n\n"
               << "Source: " << sourceName << '\n'
               << "Lexer: SUCCESS\n"
               << "Parser: SUCCESS\n"
-              << "AST: GENERATED\n\n"
-              << "Syntax analysis completed successfully.\n";
-    return 0;
+              << "AST: GENERATED\n"
+              << "Symbol Table: GENERATED\n"
+              << "Semantic Analysis: " << (semanticSuccess ? "SUCCESS" : "FAILED") << "\n\n";
+    if (semanticSuccess) {
+        std::cout << "No semantic errors found.\n";
+        return 0;
+    }
+    std::cout << analyzer.diagnostics().size() << " semantic error(s) found.\n";
+    return 3;
 }
 
 } // namespace
@@ -97,11 +148,14 @@ int main(int argc, char** argv) {
             if (argument == "--tokens") requestedMode = Mode::Tokens;
             else if (argument == "--parse") requestedMode = Mode::Parse;
             else if (argument == "--ast") requestedMode = Mode::Ast;
+            else if (argument == "--symbols") requestedMode = Mode::Symbols;
+            else if (argument == "--semantic") requestedMode = Mode::Semantic;
+            else if (argument == "--check") requestedMode = Mode::Check;
             else isMode = false;
 
             if (isMode) {
                 if (modeSelected && requestedMode != mode) {
-                    std::cerr << "Error: --tokens, --parse, and --ast are mutually exclusive\n";
+                    std::cerr << "Error: compiler modes are mutually exclusive\n";
                     return 1;
                 }
                 mode = requestedMode;
@@ -135,9 +189,8 @@ int main(int argc, char** argv) {
                           std::istreambuf_iterator<char>());
         }
 
-        if (mode != Mode::Tokens) {
-            return runParser(source, path.empty() ? "<stdin>" : path, mode);
-        }
+        const std::string sourceName = path.empty() ? "<stdin>" : path;
+        if (mode != Mode::Tokens) return runParser(source, sourceName, mode);
 
         const auto result = optiq::cpp::tokenize(source);
         printTokens(result.tokens);

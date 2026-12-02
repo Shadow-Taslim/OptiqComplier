@@ -21,6 +21,7 @@ struct ParseResult {
 
 // Tokenizes and parses the documented C/C++ subset. Parsing stops before
 // semantic analysis; no name resolution, type checking, or code generation occurs.
-ParseResult parse(const std::string& source);
+// The optional source name is attached to every AST node and parser diagnostic.
+ParseResult parse(const std::string& source, const std::string& sourceName = {});
 
 } // namespace optiq::cpp

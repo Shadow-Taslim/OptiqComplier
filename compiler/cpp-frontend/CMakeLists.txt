@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(OptiqCppFrontend VERSION 0.3.0 LANGUAGES CXX)
+project(OptiqCppFrontend VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,8 +39,16 @@ target_include_directories(optiq_cpp_parser
 )
 target_link_libraries(optiq_cpp_parser PUBLIC optiq_cpp_lexer)
 
+add_library(optiq_cpp_semantic
+    src/type.cpp
+    src/symbol_table.cpp
+    src/semantic.cpp
+)
+target_include_directories(optiq_cpp_semantic PUBLIC include)
+target_link_libraries(optiq_cpp_semantic PUBLIC optiq_cpp_parser)
+
 add_executable(optiq_cpp src/cli.cpp)
-target_link_libraries(optiq_cpp PRIVATE optiq_cpp_parser)
+target_link_libraries(optiq_cpp PRIVATE optiq_cpp_parser optiq_cpp_semantic)
 
 if(OPTIQ_CPP_BUILD_TESTS)
     enable_testing()
@@ -119,6 +127,75 @@ if(OPTIQ_CPP_BUILD_TESTS)
         add_test(NAME cpp_parser_${test_name} COMMAND optiq_cpp_parser_tests ${test_name})
     endforeach()
 
+    add_executable(optiq_cpp_ast_tests ../../tests/cpp-frontend/ast_tests.cpp)
+    target_link_libraries(optiq_cpp_ast_tests PRIVATE optiq_cpp_parser)
+    foreach(test_name IN ITEMS
+        simple_program
+        variable_declaration
+        function
+        binary_expression
+        unary_expression
+        if_statement
+        while_loop
+        for_loop
+        function_call
+        return_statement
+        nested_block
+        stream_operation
+    )
+        add_test(NAME cpp_ast_${test_name} COMMAND optiq_cpp_ast_tests ${test_name})
+    endforeach()
+
+    add_executable(optiq_cpp_semantic_tests ../../tests/cpp-frontend/semantic_tests.cpp)
+    target_link_libraries(optiq_cpp_semantic_tests PRIVATE optiq_cpp_semantic)
+    foreach(test_name IN ITEMS
+        valid_declaration
+        undeclared_variable
+        duplicate_declaration
+        valid_assignment
+        invalid_assignment
+        valid_arithmetic
+        invalid_arithmetic
+        valid_logical
+        invalid_logical
+        valid_relational
+        valid_numeric_conversion
+        invalid_numeric_conversion
+        valid_function_call
+        incorrect_argument_count
+        incorrect_argument_type
+        valid_return
+        invalid_return_type
+        invalid_condition_type
+        valid_nested_scope
+        invalid_nested_scope_access
+        forward_function_call
+        duplicate_function_definition
+        valid_break_continue
+        invalid_break_continue
+        void_return_value
+        nonvoid_missing_return
+    )
+        add_test(NAME cpp_semantic_${test_name} COMMAND optiq_cpp_semantic_tests ${test_name})
+    endforeach()
+
+    add_executable(optiq_cpp_symbol_table_tests ../../tests/cpp-frontend/symbol_table_tests.cpp)
+    target_link_libraries(optiq_cpp_symbol_table_tests PRIVATE optiq_cpp_semantic)
+    foreach(test_name IN ITEMS
+        global_declarations
+        function_scope
+        nested_block_scope
+        scope_entry_exit
+        variable_lookup
+        parent_scope_lookup
+        same_scope_redeclaration
+        legal_nested_shadowing
+        function_registration
+        parameter_registration
+    )
+        add_test(NAME cpp_symbols_${test_name} COMMAND optiq_cpp_symbol_table_tests ${test_name})
+    endforeach()
+
     add_test(NAME cpp_cli_sample
         COMMAND ${CMAKE_COMMAND}
             -DCLI=$<TARGET_FILE:optiq_cpp>
@@ -152,6 +229,35 @@ if(OPTIQ_CPP_BUILD_TESTS)
             -DCLI=$<TARGET_FILE:optiq_cpp>
             -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/04-syntax-errors.cpp
             -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_syntax_error_test.cmake
+    )
+
+    add_test(NAME cpp_cli_symbols
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:optiq_cpp>
+            -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/05-semantic-valid.cpp
+            -DMODE=--symbols "-DEXPECT=SYMBOL TABLE" -DEXPECTED_EXIT=0
+            -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_semantic_test.cmake
+    )
+    add_test(NAME cpp_cli_semantic
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:optiq_cpp>
+            -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/05-semantic-valid.cpp
+            -DMODE=--semantic "-DEXPECT=No semantic errors found" -DEXPECTED_EXIT=0
+            -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_semantic_test.cmake
+    )
+    add_test(NAME cpp_cli_check
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:optiq_cpp>
+            -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/05-semantic-valid.cpp
+            -DMODE=--check "-DEXPECT=Semantic Analysis: SUCCESS" -DEXPECTED_EXIT=0
+            -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_semantic_test.cmake
+    )
+    add_test(NAME cpp_cli_semantic_error
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:optiq_cpp>
+            -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/06-semantic-errors.cpp
+            -DMODE=--semantic -DEXPECT=SEM002 -DEXPECTED_EXIT=3
+            -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_semantic_test.cmake
     )
 
     add_test(NAME cpp_cli_help COMMAND optiq_cpp --help)

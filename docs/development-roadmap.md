@@ -42,14 +42,21 @@ academic frontend and is frozen separately on `academic-baseline`.
 Week 3 is published through normal commits on `main`. The executed verification
 record distinguishes local acceptance from the subsequent fresh-archive check.
 
-## Week 4 — Semantic analysis (future; not implemented)
+## Week 4 — AST completion and semantic analysis (completed)
 
-- Build C/C++ symbol tables and scope tracking from the preliminary AST.
-- Check declarations, redeclarations, name use, function signatures, calls,
-  return rules, and control-flow context where supported.
-- Define operand, assignment, condition, stream, and conversion rules.
-- Preserve syntax AST immutability where practical and add semantic diagnostics.
-- Add valid/invalid semantic tests without changing the academic frontend.
+- Completed const AST visitor traversal, full source ranges, and parsed
+  `break`/`continue` nodes while retaining `std::unique_ptr` ownership.
+- Added variables/functions/parameters, global/function/nested-block scopes,
+  current/parent lookup, legal shadowing, and symbol-table visualization.
+- Added an explicit type system, widening conversions, numeric promotion,
+  assignment/operand/condition checks, and stream validation.
+- Pre-registered function signatures and checked conflicting declarations,
+  duplicate definitions, argument count/type, and return compatibility.
+- Added stable `SEM001`–`SEM017` diagnostics with source and related locations.
+- Added `--symbols`, `--semantic`, and `--check`; `--ast` remains syntax-only.
+- Added 12 structural AST tests, 26 semantic tests, 10 symbol tests, four CLI
+  tests, and valid/invalid semantic examples without changing the academic
+  frontend. Executed results are recorded in `docs/week4-completion.md`.
 
 ## Week 5 — Intermediate representation (future; not implemented)
 

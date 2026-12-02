@@ -3,10 +3,10 @@
 ## 1. Status and purpose
 
 OptiQ's primary source language is an explicitly limited common subset of C and
-C++. **Weeks 1–3 implement lexical analysis, syntax analysis, and a preliminary
-AST.** Successful parsing proves only that source conforms to the grammar in this
-document. It does not prove semantic validity, type safety, name resolution, or
-executability.
+C++. **Weeks 1–4 implement lexical analysis, syntax analysis, a typed AST,
+scoped symbols, and semantic analysis.** `--check` proves conformance to the
+rules in this document; it does not prove executability, linking, or runtime
+behavior. `--parse` and `--ast` remain syntax-only modes.
 
 The source character set is plain text. Keywords are lowercase and
 case-sensitive. Source locations are one-based; a tab advances the column by one.
@@ -24,11 +24,10 @@ if else while for do return break continue
 true false
 ```
 
-The parser recognizes `break` and `continue` tokens but rejects them because
-Week 3 does not define their statements. The parser additionally reserves the
-identifier spellings `using`, `namespace`, `std`, `cout`, `cin`, and `endl` for
-namespace and stream syntax. They are not available as ordinary identifiers in
-this subset.
+Week 4 parses `break;` and `continue;` and semantically requires them inside a
+loop. The parser additionally reserves the identifier spellings `using`,
+`namespace`, `std`, `cout`, `cin`, and `endl` for namespace and stream syntax.
+They are not available as ordinary identifiers in this subset.
 
 ### 2.2 Identifiers
 
@@ -147,6 +146,8 @@ statement              ::= block
                          | for-statement
                          | do-while-statement
                          | "return" expression? ";"
+                         | "break" ";"
+                         | "continue" ";"
                          | stream-output ";"
                          | stream-input ";"
 
@@ -194,8 +195,8 @@ From lowest to highest precedence:
 Therefore `10 + 5 * 2` has `+` at the AST root with `5 * 2` as its right child,
 and `x = y = 1` nests the second assignment in the first assignment's value.
 General shift expressions are deliberately unsupported: `<<` and `>>` belong to
-stream statements in Week 3. Operand type and lvalue validation beyond the
-identifier assignment target are deferred to semantic analysis.
+stream statements. Week 4 validates operand types, assignment compatibility,
+and modifiable targets according to Section 9.
 
 ## 6. Function calls
 
@@ -207,9 +208,8 @@ postfix-expression     ::= primary-expression
 arguments              ::= expression ("," expression)*
 ```
 
-Empty and populated argument lists are recognized. Week 3 checks call syntax
-only; it does not check whether a callee exists, is callable, or receives the
-correct argument types.
+Empty and populated argument lists are recognized. Week 4 checks whether the
+callee exists and is callable, then validates argument count and conversion.
 
 ## 7. C++ stream syntax
 
@@ -235,51 +235,92 @@ std::cin >> x >> y;
 These forms build `StreamOutputNode` or `StreamInputNode` objects. No standard
 library implementation, formatting behavior, or runtime I/O is generated.
 
-## 8. Preliminary AST
+## 8. Typed AST and traversal
 
 The AST is separate from the grammar and uses `std::unique_ptr` ownership. Every
-node stores a `SourceLocation`. Implemented categories are:
+node stores a source filename and start/end range. Implemented categories are:
 
 - `ProgramNode`, `FunctionDeclarationNode`, `FunctionDefinitionNode`, and
   `ParameterNode`.
 - `VariableDeclarationNode`, `BlockStatementNode`, `ExpressionStatementNode`,
   `EmptyStatementNode`, and `ErrorStatementNode`.
 - `IfStatementNode`, `WhileStatementNode`, `ForStatementNode`,
-  `DoWhileStatementNode`, and `ReturnStatementNode`.
+  `DoWhileStatementNode`, `ReturnStatementNode`, `BreakStatementNode`, and
+  `ContinueStatementNode`.
 - `IdentifierNode`, `LiteralNode`, `UnaryExpressionNode`,
   `BinaryExpressionNode`, `AssignmentExpressionNode`, and `FunctionCallNode`.
 - `StreamOutputNode`, `StreamInputNode`, `PreprocessorNode`, and
   `UsingNamespaceNode`.
 
-`optiq_cpp --ast` prints a stable indented representation. Recovered error nodes
+Every concrete node implements const `ASTVisitor` dispatch. `optiq_cpp --ast`
+prints the actual parsed tree and does not run semantics. Recovered error nodes
 may exist internally during parsing, but failed parses do not expose a partial
-AST through `ParseResult` or the CLI.
+AST through `ParseResult` or the CLI. See [ast-design.md](ast-design.md).
 
-## 9. Diagnostics, recovery, and CLI result
+## 9. Semantic validation
+
+Semantic analysis runs only after successful parsing. Global variables and all
+function signatures are pre-registered; global initializers and function bodies
+are then checked using the real AST. Global, function, nested-block, and `for`
+scopes support parent lookup, same-scope redeclaration errors, and legal nested
+shadowing. Parameters belong to their function scope.
+
+The declarable types are `int`, `float`, `double`, `char`, `bool`, and function
+return `void`. Identity and documented widening conversions are implicit:
+`char`→`int`, `char`/`int`→`float`, `char`/`int`/`float`→`double`. Other
+conversions, including floating-to-integer and Boolean/numeric conversions, are
+rejected. Numeric promotion chooses `double`, then `float`, then `int`; `char`
+promotes to `int` for arithmetic/bitwise results.
+
+Arithmetic requires numeric operands; `%` and bitwise operators require
+`char`/`int`. Relational, equality, and logical operators return `bool`.
+Conditions and logical operators accept scalar values. Assignment targets and
+stream-input targets must be modifiable variables or parameters. Function calls
+check existence, parameter count, and argument conversion. Return expressions
+use the same conversion rules as assignment. `break` and `continue` require a
+loop context.
+
+Repeated identical function prototypes and a prototype followed by a matching
+definition are valid. Overloading, conflicting signatures, and duplicate
+definitions are invalid. The analyzer checks individual return statements, not
+complete return-path coverage. Full rules and diagnostic codes are in
+[semantic-analysis.md](semantic-analysis.md); scope storage is described in
+[symbol-table.md](symbol-table.md).
+
+## 10. Diagnostics, recovery, and CLI result
 
 The lexer reports invalid characters, malformed numeric literals, invalid
 escapes, malformed literals, unterminated comments, and unsupported directives.
-The Bison parser reports unexpected tokens with one-based line/column locations
-and expected-token information when Bison can provide a concise expected set.
-The parser uses `error SEMICOLON` plus `yyerrok` to recover at selected statement
-boundaries. Recovery never converts an invalid source into a successful result.
+The Bison parser reports unexpected tokens with one-based locations and concise
+expected-token information where available. Semicolon recovery never converts
+an invalid source into a successful result.
+
+Semantic diagnostics have stable codes `SEM001`–`SEM017`, severity, filename,
+line, column, and message. Related declaration notes are included where useful.
+Independent statements are analyzed after an error, while the internal error
+type suppresses most cascading operand diagnostics.
 
 ```sh
 optiq_cpp --tokens program.cpp
 optiq_cpp --parse program.cpp
 optiq_cpp --ast program.cpp
+optiq_cpp --symbols program.cpp
+optiq_cpp --semantic program.cpp
+optiq_cpp --check program.cpp
 ```
 
 The default is `--tokens`. All modes accept standard input when no file is given.
-Exit code `0` means the requested operation succeeded; `2` means lexical or
-syntax diagnostics were emitted; `1` means command-line, file-I/O, or internal
-failure. If lexical analysis fails, parsing is not attempted.
+`--symbols` prints actual declarations after analysis; `--semantic` prints
+semantic status/diagnostics; `--check` prints every frontend stage. Exit `0`
+means the requested operation succeeded, `2` means lexical/syntax failure, `3`
+means semantic failure, and `1` means command-line, file-I/O, or internal
+failure. Later phases never run after an earlier-phase failure.
 
-## 10. Out of scope after Week 3
+## 11. Out of scope after Week 4
 
 Complete C or C++, pointers, arrays, structs/unions/enums, classes, inheritance,
-templates, overloading, exceptions, references, casts, switch statements,
-`break`/`continue`, general member/namespace qualification, general shift
-expressions, full preprocessing, semantic analysis, type checking, name
-resolution, TAC, optimization, object code, assembly, linking, and executable
-generation are outside this phase.
+templates, function overloading, exceptions, references, casts, switch
+statements, general member/namespace qualification, general shift expressions,
+full preprocessing, full standard-library semantics, return-path completeness,
+TAC, optimization, object code, assembly, linking, and executable generation are
+outside this phase.

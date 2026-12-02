@@ -155,10 +155,11 @@ void Parser::error(const location_type& location, const std::string& message) {
 
 } // namespace syntax
 
-ParseResult parse(const std::string& source) {
+ParseResult parse(const std::string& source, const std::string& sourceName) {
     ParseResult result;
     auto lexed = tokenize(source);
     result.lexicalDiagnostics = std::move(lexed.diagnostics);
+    for (auto& diagnostic : result.lexicalDiagnostics) diagnostic.filename = sourceName;
     if (!result.lexicalDiagnostics.empty()) return result;
 
     ParserContext context(std::move(lexed.tokens), computeEofLocation(source));
@@ -171,8 +172,10 @@ ParseResult parse(const std::string& source) {
 
     if (context.diagnostics.empty() && status == 0) {
         result.program = std::move(context.program);
+        if (result.program) setSourceFilename(*result.program, sourceName);
     }
     result.syntaxDiagnostics = std::move(context.diagnostics);
+    for (auto& diagnostic : result.syntaxDiagnostics) diagnostic.filename = sourceName;
     return result;
 }
 
