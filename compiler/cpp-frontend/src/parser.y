@@ -32,11 +32,14 @@ namespace optiq::cpp::syntax {
 Parser::symbol_type yylex(optiq::cpp::ParserContext& context);
 
 static optiq::cpp::SourceLocation loc(const Parser::location_type& location) {
-    return optiq::cpp::SourceLocation{
+    optiq::cpp::SourceLocation result{
         static_cast<std::size_t>(location.begin.line),
         static_cast<std::size_t>(location.begin.column),
         0
     };
+    result.endLine = static_cast<std::size_t>(location.end.line);
+    result.endColumn = static_cast<std::size_t>(location.end.column);
+    return result;
 }
 
 static optiq::cpp::NodeList single(optiq::cpp::NodePtr node) {
@@ -110,6 +113,8 @@ translation_unit:
         program->declarations = std::move($1);
         if (!program->declarations.empty()) {
             program->location = program->declarations.front()->location;
+            program->location.endLine = program->declarations.back()->location.endLine;
+            program->location.endColumn = program->declarations.back()->location.endColumn;
         }
         parserContext.program = std::move(program);
     }
@@ -125,10 +130,10 @@ external_declaration_list:
 
 external_declaration:
     PREPROCESSOR {
-        $$ = single(std::make_unique<optiq::cpp::PreprocessorNode>(loc(@1), std::move($1)));
+        $$ = single(std::make_unique<optiq::cpp::PreprocessorNode>(loc(@$), std::move($1)));
     }
   | USING NAMESPACE STD SEMICOLON {
-        $$ = single(std::make_unique<optiq::cpp::UsingNamespaceNode>(loc(@1), "std"));
+        $$ = single(std::make_unique<optiq::cpp::UsingNamespaceNode>(loc(@$), "std"));
     }
   | variable_declaration { $$ = std::move($1); }
   | external_function_declaration { $$ = single(std::move($1)); }
@@ -147,7 +152,7 @@ type_specifier:
 variable_declaration:
     type_specifier init_declarator_list SEMICOLON {
         if ($1 == "void") {
-            parserContext.addSyntaxError(loc(@1), "void is not a valid variable type");
+            parserContext.addSyntaxError(loc(@$), "void is not a valid variable type");
         }
         for (auto& node : $2) {
             static_cast<optiq::cpp::VariableDeclarationNode*>(node.get())->typeName = $1;
@@ -166,25 +171,25 @@ init_declarator_list:
 
 init_declarator:
     IDENTIFIER {
-        $$ = std::make_unique<optiq::cpp::VariableDeclarationNode>(loc(@1), std::move($1));
+        $$ = std::make_unique<optiq::cpp::VariableDeclarationNode>(loc(@$), std::move($1));
     }
   | IDENTIFIER ASSIGN assignment_expression {
         $$ = std::make_unique<optiq::cpp::VariableDeclarationNode>(
-            loc(@1), std::move($1), std::move($3));
+            loc(@$), std::move($1), std::move($3));
     }
 ;
 
 external_function_declaration:
     type_specifier IDENTIFIER LEFT_PAREN parameter_list_opt RIGHT_PAREN SEMICOLON {
         $$ = std::make_unique<optiq::cpp::FunctionDeclarationNode>(
-            loc(@1), std::move($1), std::move($2), std::move($4));
+            loc(@$), std::move($1), std::move($2), std::move($4));
     }
 ;
 
 external_function_definition:
     type_specifier IDENTIFIER LEFT_PAREN parameter_list_opt RIGHT_PAREN compound_statement {
         $$ = std::make_unique<optiq::cpp::FunctionDefinitionNode>(
-            loc(@1), std::move($1), std::move($2), std::move($4), std::move($6));
+            loc(@$), std::move($1), std::move($2), std::move($4), std::move($6));
     }
 ;
 
@@ -204,16 +209,16 @@ parameter_list:
 parameter:
     type_specifier IDENTIFIER {
         if ($1 == "void") {
-            parserContext.addSyntaxError(loc(@1), "void is not a valid parameter type");
+            parserContext.addSyntaxError(loc(@$), "void is not a valid parameter type");
         }
         $$ = std::make_unique<optiq::cpp::ParameterNode>(
-            loc(@1), std::move($1), std::move($2));
+            loc(@$), std::move($1), std::move($2));
     }
 ;
 
 compound_statement:
     LEFT_BRACE block_item_list RIGHT_BRACE {
-        auto block = std::make_unique<optiq::cpp::BlockStatementNode>(loc(@1));
+        auto block = std::make_unique<optiq::cpp::BlockStatementNode>(loc(@$));
         block->statements = std::move($2);
         $$ = std::move(block);
     }
@@ -250,32 +255,32 @@ expression_statement:
     expression SEMICOLON {
         $$ = std::make_unique<optiq::cpp::ExpressionStatementNode>(loc(@$), std::move($1));
     }
-  | SEMICOLON { $$ = std::make_unique<optiq::cpp::EmptyStatementNode>(loc(@1)); }
+  | SEMICOLON { $$ = std::make_unique<optiq::cpp::EmptyStatementNode>(loc(@$)); }
 ;
 
 selection_statement:
     IF LEFT_PAREN expression RIGHT_PAREN statement %prec LOWER_THAN_ELSE {
         $$ = std::make_unique<optiq::cpp::IfStatementNode>(
-            loc(@1), std::move($3), std::move($5));
+            loc(@$), std::move($3), std::move($5));
     }
   | IF LEFT_PAREN expression RIGHT_PAREN statement ELSE statement {
         $$ = std::make_unique<optiq::cpp::IfStatementNode>(
-            loc(@1), std::move($3), std::move($5), std::move($7));
+            loc(@$), std::move($3), std::move($5), std::move($7));
     }
 ;
 
 iteration_statement:
     WHILE LEFT_PAREN expression RIGHT_PAREN statement {
         $$ = std::make_unique<optiq::cpp::WhileStatementNode>(
-            loc(@1), std::move($3), std::move($5));
+            loc(@$), std::move($3), std::move($5));
     }
   | FOR LEFT_PAREN for_initialization for_condition for_update RIGHT_PAREN statement {
         $$ = std::make_unique<optiq::cpp::ForStatementNode>(
-            loc(@1), std::move($3), std::move($4), std::move($5), std::move($7));
+            loc(@$), std::move($3), std::move($4), std::move($5), std::move($7));
     }
   | DO statement WHILE LEFT_PAREN expression RIGHT_PAREN SEMICOLON {
         $$ = std::make_unique<optiq::cpp::DoWhileStatementNode>(
-            loc(@1), std::move($2), std::move($5));
+            loc(@$), std::move($2), std::move($5));
     }
 ;
 
@@ -290,7 +295,7 @@ for_initialization:
 for_declaration:
     type_specifier init_declarator SEMICOLON {
         if ($1 == "void") {
-            parserContext.addSyntaxError(loc(@1), "void is not a valid for-loop variable type");
+            parserContext.addSyntaxError(loc(@$), "void is not a valid for-loop variable type");
         }
         $$ = std::move($2);
         static_cast<optiq::cpp::VariableDeclarationNode*>($$.get())->typeName = std::move($1);
@@ -309,10 +314,16 @@ for_update:
 
 jump_statement:
     RETURN SEMICOLON {
-        $$ = std::make_unique<optiq::cpp::ReturnStatementNode>(loc(@1));
+        $$ = std::make_unique<optiq::cpp::ReturnStatementNode>(loc(@$));
     }
   | RETURN expression SEMICOLON {
-        $$ = std::make_unique<optiq::cpp::ReturnStatementNode>(loc(@1), std::move($2));
+        $$ = std::make_unique<optiq::cpp::ReturnStatementNode>(loc(@$), std::move($2));
+    }
+  | BREAK SEMICOLON {
+        $$ = std::make_unique<optiq::cpp::BreakStatementNode>(loc(@$));
+    }
+  | CONTINUE SEMICOLON {
+        $$ = std::make_unique<optiq::cpp::ContinueStatementNode>(loc(@$));
     }
 ;
 
@@ -339,10 +350,10 @@ stream_output:
 stream_element:
     assignment_expression { $$ = std::move($1); }
   | ENDL {
-        $$ = std::make_unique<optiq::cpp::IdentifierNode>(loc(@1), "endl");
+        $$ = std::make_unique<optiq::cpp::IdentifierNode>(loc(@$), "endl");
     }
   | STD SCOPE ENDL {
-        $$ = std::make_unique<optiq::cpp::IdentifierNode>(loc(@1), "std::endl");
+        $$ = std::make_unique<optiq::cpp::IdentifierNode>(loc(@$), "std::endl");
     }
 ;
 
@@ -543,31 +554,31 @@ argument_list:
 
 primary_expression:
     IDENTIFIER {
-        $$ = std::make_unique<optiq::cpp::IdentifierNode>(loc(@1), std::move($1));
+        $$ = std::make_unique<optiq::cpp::IdentifierNode>(loc(@$), std::move($1));
     }
   | INTEGER_LITERAL {
         $$ = std::make_unique<optiq::cpp::LiteralNode>(
-            loc(@1), optiq::cpp::LiteralKind::Integer, std::move($1));
+            loc(@$), optiq::cpp::LiteralKind::Integer, std::move($1));
     }
   | FLOATING_LITERAL {
         $$ = std::make_unique<optiq::cpp::LiteralNode>(
-            loc(@1), optiq::cpp::LiteralKind::Floating, std::move($1));
+            loc(@$), optiq::cpp::LiteralKind::Floating, std::move($1));
     }
   | CHARACTER_LITERAL {
         $$ = std::make_unique<optiq::cpp::LiteralNode>(
-            loc(@1), optiq::cpp::LiteralKind::Character, std::move($1));
+            loc(@$), optiq::cpp::LiteralKind::Character, std::move($1));
     }
   | STRING_LITERAL {
         $$ = std::make_unique<optiq::cpp::LiteralNode>(
-            loc(@1), optiq::cpp::LiteralKind::String, std::move($1));
+            loc(@$), optiq::cpp::LiteralKind::String, std::move($1));
     }
   | TRUE {
         $$ = std::make_unique<optiq::cpp::LiteralNode>(
-            loc(@1), optiq::cpp::LiteralKind::Boolean, "true");
+            loc(@$), optiq::cpp::LiteralKind::Boolean, "true");
     }
   | FALSE {
         $$ = std::make_unique<optiq::cpp::LiteralNode>(
-            loc(@1), optiq::cpp::LiteralKind::Boolean, "false");
+            loc(@$), optiq::cpp::LiteralKind::Boolean, "false");
     }
   | LEFT_PAREN expression RIGHT_PAREN { $$ = std::move($2); }
 ;
