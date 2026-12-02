@@ -4,16 +4,17 @@ OptiQ's primary product is a C++17 compiler frontend for a clearly defined commo
 subset of C and C++. The repository also preserves the original academic
 mini-language compiler as an independent implementation.
 
-> **Current status:** Weeks 1–3 provide the C/C++ architecture, explicit subset
-> specification, Flex lexer, Bison parser, preliminary AST, AST printer, located
-> diagnostics, CLI modes, examples, and automated tests. Semantic analysis, TAC,
-> optimization, and executable generation for C/C++ are not implemented yet.
+> **Current status:** Weeks 1–4 provide the C/C++ architecture, explicit subset
+> specification, Flex lexer, Bison parser, typed AST and visitor, AST printer,
+> scoped symbol table, semantic analyzer, structured diagnostics, CLI modes,
+> examples, and automated tests. TAC, optimization, and executable generation
+> for C/C++ are not implemented.
 
 The original `.mc` compiler remains fully available with its Flex/Bison parser,
 AST, semantic analysis, and Three Address Code output. Its pre-migration source
 is also preserved on the `academic-baseline` branch.
 
-## C/C++ Example
+## C/C++ example
 
 ```cpp
 #include <iostream>
@@ -26,23 +27,29 @@ int main() {
     int result = add(10, 20);
     for (int i = 0; i < 3; i++) {
         result += i;
+        if (i == 1) continue;
     }
     std::cout << "Result: " << result << std::endl;
     return 0;
 }
 ```
 
-The frontend tokenizes and parses this program and can generate its preliminary
-AST. Supported syntax includes the six documented types, variable declarations,
-basic functions and calls, expressions with defined precedence, nested blocks,
-`if`/`else`, `while`, `for`, `do`-`while`, returns, prefix/postfix increment and
-decrement, `cout`/`cin` stream chains, qualified stream names, supported include
-lines, and `using namespace std;`.
+The frontend tokenizes, parses, builds the actual AST, resolves scoped names, and
+type-checks this program. Supported syntax includes the six documented types,
+variable declarations, functions/prototypes/calls, expressions with defined
+precedence, nested blocks, `if`/`else`, `while`, `for`, `do`-`while`, returns,
+`break`/`continue`, prefix/postfix increment and decrement, `cout`/`cin` stream
+chains, qualified stream names, supported include lines, and
+`using namespace std;`.
 
-See [docs/cpp-subset-spec.md](docs/cpp-subset-spec.md) for the authoritative
-grammar boundaries. This is **not a complete C or C++ compiler**.
+Semantic validation covers same-scope redeclaration, legal shadowing,
+undeclared names/functions, explicit widening conversions, assignment and
+operand compatibility, argument count/type, return statements, scalar
+conditions, loop-control context, and subset stream operations. This is **not a
+complete C or C++ compiler**. See [docs/cpp-subset-spec.md](docs/cpp-subset-spec.md)
+for authoritative boundaries.
 
-## Build and Test
+## Build and test
 
 Dependencies: CMake 3.20+, a C++17 compiler (GCC/MinGW-w64), Flex 2.6+, and
 Bison 3.8+. On Windows, use WinFlexBison (`win_flex` / `win_bison`) on `PATH`.
@@ -50,8 +57,8 @@ Bison 3.8+. On Windows, use WinFlexBison (`win_flex` / `win_bison`) on `PATH`.
 Linux/macOS:
 
 ```sh
-make cpp         # C/C++ lexer, parser, AST, and CLI
-make test-cpp    # C/C++ lexer/parser/AST/CLI tests
+make cpp         # C/C++ lexer, parser, AST, semantics, and CLI
+make test-cpp    # All C/C++ tests
 make mini        # Academic mini compiler only
 make test-mini   # Academic regression tests
 make test        # Both independent suites
@@ -76,43 +83,16 @@ ctest --test-dir build/compiler --output-on-failure
 Generated scanner/parser sources remain in the build directories and are never
 committed. The two frontends can be configured and tested independently.
 
-## Running the C/C++ Frontend
-
-### Token table
+## Running the C/C++ frontend
 
 ```sh
 ./build/cpp-frontend/optiq_cpp --tokens examples/cpp-subset/01-full.cpp
-./build/cpp-frontend/optiq_cpp examples/cpp-subset/01-full.cpp
-```
-
-`--tokens` remains the default mode and preserves the Week 2 output format. The
-complete sample output is in
-[examples/cpp-subset/01-full.tokens.txt](examples/cpp-subset/01-full.tokens.txt).
-
-### Syntax validation
-
-```sh
 ./build/cpp-frontend/optiq_cpp --parse examples/cpp-subset/03-parser-full.cpp
-```
-
-Successful output includes:
-
-```text
-Lexer: SUCCESS
-Parser: SUCCESS
-AST: GENERATED
-
-Syntax analysis completed successfully.
-```
-
-### Preliminary AST
-
-```sh
 ./build/cpp-frontend/optiq_cpp --ast examples/cpp-subset/03-parser-full.cpp
+./build/cpp-frontend/optiq_cpp --symbols examples/cpp-subset/05-semantic-valid.cpp
+./build/cpp-frontend/optiq_cpp --semantic examples/cpp-subset/05-semantic-valid.cpp
+./build/cpp-frontend/optiq_cpp --check examples/cpp-subset/05-semantic-valid.cpp
 ```
-
-The indented tree includes node kinds, operators, identifiers, literal values,
-and one-based source locations.
 
 PowerShell equivalents:
 
@@ -120,14 +100,45 @@ PowerShell equivalents:
 .\build\cpp-frontend\optiq_cpp.exe --tokens .\examples\cpp-subset\01-full.cpp
 .\build\cpp-frontend\optiq_cpp.exe --parse .\examples\cpp-subset\03-parser-full.cpp
 .\build\cpp-frontend\optiq_cpp.exe --ast .\examples\cpp-subset\03-parser-full.cpp
-Get-Content .\examples\cpp-subset\03-parser-full.cpp -Raw | .\build\cpp-frontend\optiq_cpp.exe --parse
+.\build\cpp-frontend\optiq_cpp.exe --symbols .\examples\cpp-subset\05-semantic-valid.cpp
+.\build\cpp-frontend\optiq_cpp.exe --semantic .\examples\cpp-subset\05-semantic-valid.cpp
+.\build\cpp-frontend\optiq_cpp.exe --check .\examples\cpp-subset\05-semantic-valid.cpp
+Get-Content .\examples\cpp-subset\05-semantic-valid.cpp -Raw | .\build\cpp-frontend\optiq_cpp.exe --check
 ```
 
-C/C++ CLI exit codes are `0` for success, `2` for lexical or syntax errors, and
-`1` for command-line, file-I/O, or internal errors. The parser does not run when
-lexical analysis fails. Failed syntax analysis never exposes a partial AST.
+- `--tokens` is the default and preserves the Week 2 token table.
+- `--parse` validates syntax only.
+- `--ast` prints the actual parsed tree, including source ranges internally.
+- `--symbols` runs semantics and prints variables, functions, parameters, types,
+  scopes, and declaration locations.
+- `--semantic` runs semantic validation and prints diagnostics.
+- `--check` reports every stage through semantic analysis.
 
-## Academic Mini-Language Compiler
+Successful `--check` output includes:
+
+```text
+Lexer: SUCCESS
+Parser: SUCCESS
+AST: GENERATED
+Symbol Table: GENERATED
+Semantic Analysis: SUCCESS
+
+No semantic errors found.
+```
+
+Semantic errors use stable codes and related-declaration notes:
+
+```text
+program.cpp:5:5: error[SEM001]: use of undeclared identifier 'x'
+program.cpp:8:9: error[SEM002]: redeclaration of 'total'
+```
+
+C/C++ CLI exit codes are `0` for success, `2` for lexical/syntax errors, `3` for
+semantic errors, and `1` for command-line, file-I/O, or internal errors. Later
+phases do not run after earlier-phase failure. Failed syntax analysis never
+exposes a partial AST.
+
+## Academic mini-language compiler
 
 The mini language supports `int`, `float`, and `bool`; declarations,
 assignments, `if`/`else`, `while`, `print`, nested blocks, expressions, comments,
@@ -145,7 +156,7 @@ rules remain in [docs/language-spec.md](docs/language-spec.md).
 Mini CLI exit codes remain `0` compiled · `2` lexical/syntax error · `3`
 semantic error · `1` internal error.
 
-## Repository Structure
+## Repository structure
 
 ```text
 ├── compiler/
@@ -154,25 +165,28 @@ semantic error · `1` internal error.
 │   ├── src/                       # Academic Flex/Bison implementation
 │   └── cpp-frontend/              # Primary C/C++ frontend
 │       ├── CMakeLists.txt         # Standalone C++17/Flex/Bison build
-│       ├── include/optiq/cpp/     # Tokens, lexer, parser, AST, diagnostics
-│       └── src/                   # Flex, Bison, AST printer, adapter, CLI
+│       ├── include/optiq/cpp/     # AST, visitor, symbols, types, semantics
+│       └── src/                   # Flex, Bison, analysis, printers, CLI
 ├── tests/
 │   ├── compiler/                  # Existing academic unit/golden tests
 │   ├── programs/                  # Eleven academic test programs
 │   ├── expected/                  # Academic golden outputs
-│   └── cpp-frontend/              # C/C++ lexer, parser, AST, and CLI tests
+│   └── cpp-frontend/              # C/C++ lexer/AST/semantic/symbol/CLI tests
 ├── examples/
 │   ├── *.mc                       # Six academic examples
 │   └── cpp-subset/                # Valid/error samples and token output
 ├── docs/
-│   ├── cpp-subset-spec.md         # Primary C/C++ grammar and limitations
+│   ├── cpp-subset-spec.md         # Grammar, semantic rules, and limitations
 │   ├── architecture.md            # Independent frontend pipelines
-│   ├── parser-design.md           # Bison integration and AST design
+│   ├── ast-design.md              # Ownership, ranges, visitor, and printer
+│   ├── symbol-table.md            # Symbols, scopes, and visualization
+│   ├── semantic-analysis.md       # Types, conversions, rules, SEM codes
 │   ├── development-roadmap.md     # Completed and future phases
 │   ├── verification.md            # Executed build/test records
 │   ├── week1-completion.md        # Foundation report
-│   ├── week2-completion.md        # Lexer report with every test result
-│   ├── week3-completion.md        # Parser report with every test result
+│   ├── week2-completion.md        # Lexer report
+│   ├── week3-completion.md        # Parser report
+│   ├── week4-completion.md        # AST/semantic report with test results
 │   └── project-report.md          # Original academic report
 ├── Makefile                       # Independent and combined build targets
 └── README.md
@@ -180,40 +194,45 @@ semantic error · `1` internal error.
 
 ## Verification
 
-Week 3 verification executed **13/13 academic CTest tests** and **64/64 C/C++
-CTest tests**, all passing. The C/C++ total includes 18 lexer categories, 23
-positive parser tests, 12 negative parser tests, five structural AST/type/
-recovery tests, and six CLI tests. See [docs/verification.md](docs/verification.md)
-and [docs/week3-completion.md](docs/week3-completion.md). Windows commands are
-provided but are not claimed as executed in that record.
+Week 4 executes **13 academic CTest tests** and **116 C/C++ CTest tests**. The
+C/C++ total includes 18 lexer categories, 40 Week 3 parser/structural tests, 12
+new AST visitor/structure tests, 26 semantic tests, 10 symbol/scope tests, and
+10 CLI tests. The authoritative executed results are in
+[docs/verification.md](docs/verification.md) and
+[docs/week4-completion.md](docs/week4-completion.md). Windows commands are
+provided but are not claimed as executed in that Linux record.
 
-## Branch Preservation
+## Branch preservation
 
 - `academic-baseline` freezes the original academic implementation and history.
-- `main` is the primary C/C++ product after the tested migration was approved.
-- `sql-prototype` is unrelated to this migration and remains untouched.
-- Week 3 publication uses normal commits on `main`; no branch history is
-  rewritten and no branch is deleted by the implementation workflow.
+- `main` is the primary C/C++ product.
+- `sql-prototype` and `cpp-migration` remain untouched.
+- Week 4 development uses normal commits on `week4-semantic-analysis`; no branch
+  history is rewritten and no branch is deleted by the implementation workflow.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
 - [C/C++ subset specification](docs/cpp-subset-spec.md)
-- [Parser design](docs/parser-design.md)
+- [AST design](docs/ast-design.md)
+- [Symbol table](docs/symbol-table.md)
+- [Semantic analysis](docs/semantic-analysis.md)
 - [Development roadmap](docs/development-roadmap.md)
 - [Week 1 report](docs/week1-completion.md)
 - [Week 2 report](docs/week2-completion.md)
 - [Week 3 report](docs/week3-completion.md)
+- [Week 4 report](docs/week4-completion.md)
 - [Academic project report](docs/project-report.md)
 
 The academic project report describes the original mini-language submission; it
 does not claim C/C++ frontend features.
 
-## Out of Scope After Week 3
+## Out of scope after Week 4
 
-Complete C or C++, full preprocessing, C/C++ semantic analysis, type checking,
-name resolution, TAC, optimization, machine code, linking, and executables.
-Parsing success does not imply that a program is semantically valid or runnable.
+Complete C or C++, full preprocessing, full standard-library semantics,
+function overloading, complete return-path analysis, C/C++ TAC, optimization,
+machine code, linking, and executables. Parsing success alone does not imply
+semantic validity; semantic success does not imply linking or runtime success.
 
 ## License
 
