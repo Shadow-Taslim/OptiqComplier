@@ -47,8 +47,16 @@ add_library(optiq_cpp_semantic
 target_include_directories(optiq_cpp_semantic PUBLIC include)
 target_link_libraries(optiq_cpp_semantic PUBLIC optiq_cpp_parser)
 
+add_library(optiq_cpp_tac src/tac.cpp)
+target_include_directories(optiq_cpp_tac PUBLIC include)
+target_link_libraries(optiq_cpp_tac PUBLIC optiq_cpp_semantic)
+
+add_library(optiq_cpp_optimizer src/optimizer.cpp)
+target_include_directories(optiq_cpp_optimizer PUBLIC include)
+target_link_libraries(optiq_cpp_optimizer PUBLIC optiq_cpp_tac)
+
 add_executable(optiq_cpp src/cli.cpp)
-target_link_libraries(optiq_cpp PRIVATE optiq_cpp_parser optiq_cpp_semantic)
+target_link_libraries(optiq_cpp PRIVATE optiq_cpp_parser optiq_cpp_semantic optiq_cpp_tac optiq_cpp_optimizer)
 
 if(OPTIQ_CPP_BUILD_TESTS)
     enable_testing()
@@ -196,6 +204,14 @@ if(OPTIQ_CPP_BUILD_TESTS)
         add_test(NAME cpp_symbols_${test_name} COMMAND optiq_cpp_symbol_table_tests ${test_name})
     endforeach()
 
+    add_executable(optiq_cpp_tac_tests ../../tests/cpp-frontend/tac_tests.cpp)
+    target_link_libraries(optiq_cpp_tac_tests PRIVATE optiq_cpp_tac)
+    add_test(NAME cpp_tac_generation COMMAND optiq_cpp_tac_tests)
+
+    add_executable(optiq_cpp_optimizer_tests ../../tests/cpp-frontend/optimizer_tests.cpp)
+    target_link_libraries(optiq_cpp_optimizer_tests PRIVATE optiq_cpp_optimizer)
+    add_test(NAME cpp_tac_optimizations COMMAND optiq_cpp_optimizer_tests)
+
     add_test(NAME cpp_cli_sample
         COMMAND ${CMAKE_COMMAND}
             -DCLI=$<TARGET_FILE:optiq_cpp>
@@ -263,5 +279,17 @@ if(OPTIQ_CPP_BUILD_TESTS)
     add_test(NAME cpp_cli_help COMMAND optiq_cpp --help)
     set_tests_properties(cpp_cli_help PROPERTIES
         PASS_REGULAR_EXPRESSION "Usage: optiq_cpp"
+    )
+    add_test(NAME cpp_cli_tac
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:optiq_cpp>
+            -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/07-tac-control-flow.cpp
+            -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_tac_test.cmake
+    )
+    add_test(NAME cpp_cli_optimize
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:optiq_cpp>
+            -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/07-tac-control-flow.cpp
+            -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_optimize_test.cmake
     )
 endif()
