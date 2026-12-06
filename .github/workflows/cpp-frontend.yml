@@ -1,0 +1,33 @@
+
+name: C++ Frontend Build and Test
+
+on:
+  push:
+    branches: [symbol-table]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake flex bison
+
+      - name: Configure CMake
+        run: |
+          cmake -S compiler/cpp-frontend -B build/cpp-frontend -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build project
+        run: |
+          cmake --build build/cpp-frontend --parallel 2
+
+      - name: Run tests
+        run: |
+          ctest --test-dir build/cpp-frontend --output-on-failure

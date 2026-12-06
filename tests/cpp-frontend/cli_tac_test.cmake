@@ -1,0 +1,11 @@
+execute_process(COMMAND "${CLI}" --tac "${SOURCE_FILE}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "TAC CLI failed (${result}): ${error}\n${output}")
+endif()
+foreach(fragment IN ITEMS "function twice begin" "call twice, 1" "return")
+    string(FIND "${output}" "${fragment}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "TAC output missing '${fragment}':\n${output}")
+    endif()
+endforeach()

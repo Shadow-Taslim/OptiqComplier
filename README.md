@@ -4,11 +4,11 @@ OptiQ's primary product is a C++17 compiler frontend for a clearly defined commo
 subset of C and C++. The repository also preserves the original academic
 mini-language compiler as an independent implementation.
 
-> **Current status:** Weeks 1–4 provide the C/C++ architecture, explicit subset
+> **Current status:** Weeks 1–6 provide the C/C++ architecture, explicit subset
 > specification, Flex lexer, Bison parser, typed AST and visitor, AST printer,
 > scoped symbol table, semantic analyzer, structured diagnostics, CLI modes,
-> examples, and automated tests. TAC, optimization, and executable generation
-> for C/C++ are not implemented.
+> examples, automated tests, structured TAC generation, and TAC optimization.
+> Assembly generation and executable generation for C/C++ are not implemented.
 
 The original `.mc` compiler remains fully available with its Flex/Bison parser,
 AST, semantic analysis, and Three Address Code output. Its pre-migration source
@@ -92,6 +92,8 @@ committed. The two frontends can be configured and tested independently.
 ./build/cpp-frontend/optiq_cpp --symbols examples/cpp-subset/05-semantic-valid.cpp
 ./build/cpp-frontend/optiq_cpp --semantic examples/cpp-subset/05-semantic-valid.cpp
 ./build/cpp-frontend/optiq_cpp --check examples/cpp-subset/05-semantic-valid.cpp
+./build/cpp-frontend/optiq_cpp --tac examples/cpp-subset/07-tac-control-flow.cpp
+./build/cpp-frontend/optiq_cpp --optimize examples/cpp-subset/07-tac-control-flow.cpp
 ```
 
 PowerShell equivalents:
@@ -103,6 +105,8 @@ PowerShell equivalents:
 .\build\cpp-frontend\optiq_cpp.exe --symbols .\examples\cpp-subset\05-semantic-valid.cpp
 .\build\cpp-frontend\optiq_cpp.exe --semantic .\examples\cpp-subset\05-semantic-valid.cpp
 .\build\cpp-frontend\optiq_cpp.exe --check .\examples\cpp-subset\05-semantic-valid.cpp
+.\build\cpp-frontend\optiq_cpp.exe --tac .\examples\cpp-subset\07-tac-control-flow.cpp
+.\build\cpp-frontend\optiq_cpp.exe --optimize .\examples\cpp-subset\07-tac-control-flow.cpp
 Get-Content .\examples\cpp-subset\05-semantic-valid.cpp -Raw | .\build\cpp-frontend\optiq_cpp.exe --check
 ```
 
@@ -113,6 +117,9 @@ Get-Content .\examples\cpp-subset\05-semantic-valid.cpp -Raw | .\build\cpp-front
   scopes, and declaration locations.
 - `--semantic` runs semantic validation and prints diagnostics.
 - `--check` reports every stage through semantic analysis.
+- `--tac` generates TAC only after successful parsing and semantic analysis.
+- `--optimize` displays an optimized copy of that TAC; `--tac` remains available
+  for comparison with the unoptimized output.
 
 Successful `--check` output includes:
 
@@ -137,6 +144,54 @@ C/C++ CLI exit codes are `0` for success, `2` for lexical/syntax errors, `3` for
 semantic errors, and `1` for command-line, file-I/O, or internal errors. Later
 phases do not run after earlier-phase failure. Failed syntax analysis never
 exposes a partial AST.
+
+### C/C++ TAC intermediate representation
+
+The `--tac` output is produced from a structured IR whose instructions have
+explicit kinds and whose operands carry a kind, value, type, and variable scope
+identity. It represents declarations, assignments, unary/binary operations,
+labels, branches/jumps, parameters/calls, returns, stream reads/writes, and
+function boundaries. The printer is separate from the IR, so future optimization
+and assembly stages can consume instructions directly. TAC generation itself
+does not optimize. Preprocessor and namespace directives have no runtime TAC.
+The separate optimizer works within basic blocks for value propagation and
+simplification, builds per-function control flow for unreachable-code removal,
+and preserves calls, stream operations, declarations, and global writes. It is
+conservative around branches, calls, and I/O and does not perform interprocedural
+analysis.
+
+Global `Declare` and initializer `Assign` instructions appear before every
+`FunctionBegin`/`FunctionEnd` region. They describe translation-unit storage
+and initialization, not instructions inside an implicit `main` function. A
+future assembly stage must allocate the global objects and arrange for any
+dynamic initializer expressions to execute according to the language subset's
+initialization rules. The current TAC does not specify a startup routine or
+static data layout.
+
+Operands retain their source types, while `Assign`, `Parameter`, and `Return`
+do not carry explicit conversion instructions. Semantic analysis currently
+permits widening conversions (for example, `int` to `float`/`double` and
+`float` to `double`). A backend must apply the appropriate conversion at an
+assignment or initializer destination, convert each argument to its formal
+parameter type, and convert a returned value to the enclosing function's return
+type. For defined functions, parameter types are represented by their typed
+parameter `Declare` instructions, and the function return type is on
+`FunctionBegin`. The current TAC does not retain signatures for declaration-only
+external functions, so it is not self-contained for converting their arguments.
+
+An explicit conversion opcode is therefore a recommended IR extension before
+Week 7 consumes TAC independently of the AST/symbol table: add a `Convert`
+instruction with a typed result temporary and one typed source operand, where
+the result type is the conversion target; emit it before assignment, parameter,
+or return boundaries whenever semantic analysis permits a widening conversion.
+The optimizer should preserve the opcode unless it implements a type-correct
+conversion fold. This extension is proposed here but is not part of the current
+TAC implementation.
+
+```powershell
+.\build\cpp-frontend\optiq_cpp.exe --tac .\examples\cpp-subset\07-tac-control-flow.cpp
+.\build\cpp-frontend\optiq_cpp.exe --optimize .\examples\cpp-subset\07-tac-control-flow.cpp
+```
 
 ## Academic mini-language compiler
 
@@ -227,11 +282,11 @@ provided but are not claimed as executed in that Linux record.
 The academic project report describes the original mini-language submission; it
 does not claim C/C++ frontend features.
 
-## Out of scope after Week 4
+## Out of scope after Week 6
 
 Complete C or C++, full preprocessing, full standard-library semantics,
-function overloading, complete return-path analysis, C/C++ TAC, optimization,
-machine code, linking, and executables. Parsing success alone does not imply
+function overloading, complete return-path analysis, machine code, linking, and
+executables. Parsing success alone does not imply
 semantic validity; semantic success does not imply linking or runtime success.
 
 ## License

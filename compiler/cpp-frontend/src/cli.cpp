@@ -8,15 +8,17 @@
 #include "optiq/cpp/lexer.hpp"
 #include "optiq/cpp/parser.hpp"
 #include "optiq/cpp/semantic.hpp"
+#include "optiq/cpp/optimizer.hpp"
 #include "optiq/cpp/symbol_table.hpp"
+#include "optiq/cpp/tac.hpp"
 
 namespace {
 
-enum class Mode { Tokens, Parse, Ast, Symbols, Semantic, Check };
+enum class Mode { Tokens, Parse, Ast, Symbols, Semantic, Check, Tac, Optimize };
 
 void printUsage(std::ostream& output) {
-    output << "Usage: optiq_cpp [--tokens|--parse|--ast|--symbols|--semantic|--check] <source-file>\n"
-              "       optiq_cpp [--tokens|--parse|--ast|--symbols|--semantic|--check] < source-file\n"
+    output << "Usage: optiq_cpp [--tokens|--parse|--ast|--symbols|--semantic|--check|--tac|--optimize] <source-file>\n"
+              "       optiq_cpp [--tokens|--parse|--ast|--symbols|--semantic|--check|--tac|--optimize] < source-file\n"
               "\n"
               "Process the documented OptiQ C/C++ common subset.\n"
               "Semantic analysis is a separate phase after successful parsing.\n"
@@ -28,6 +30,8 @@ void printUsage(std::ostream& output) {
               "  --symbols  Run semantic analysis and print the scoped symbol table\n"
               "  --semantic Run semantic analysis and display diagnostics\n"
               "  --check    Run the complete frontend through semantic validation\n"
+              "  --tac      Generate and display structured Three Address Code (TAC)\n"
+              "  --optimize Generate and display optimized TAC (original: --tac)\n"
               "  --help     Display this help text\n";
 }
 
@@ -81,7 +85,8 @@ int runParser(const std::string& source, const std::string& sourceName, Mode mod
                   << "Parser: "
                   << (result.lexicalDiagnostics.empty() ? "FAILED" : "NOT RUN") << '\n'
                   << "AST: NOT GENERATED\n";
-        if (mode == Mode::Symbols || mode == Mode::Semantic || mode == Mode::Check) {
+        if (mode == Mode::Symbols || mode == Mode::Semantic || mode == Mode::Check ||
+            mode == Mode::Tac || mode == Mode::Optimize) {
             std::cout << "Symbol Table: NOT GENERATED\nSemantic Analysis: NOT RUN\n";
         }
         return 2;
@@ -112,6 +117,16 @@ int runParser(const std::string& source, const std::string& sourceName, Mode mod
         optiq::cpp::printSymbolTable(analyzer.symbolTable(), std::cout);
         std::cout << "\nSemantic Analysis: " << (semanticSuccess ? "SUCCESS" : "FAILED") << '\n';
         return semanticSuccess ? 0 : 3;
+    }
+
+    if (mode == Mode::Tac || mode == Mode::Optimize) {
+        if (!semanticSuccess) return 3;
+        const auto original = optiq::cpp::generateTac(*result.program, analyzer.symbolTable());
+        if (mode == Mode::Optimize)
+            optiq::cpp::printTac(optiq::cpp::optimizeTac(original), std::cout);
+        else
+            optiq::cpp::printTac(original, std::cout);
+        return 0;
     }
 
     std::cout << "OptiQ Compiler\n\n"
@@ -151,6 +166,8 @@ int main(int argc, char** argv) {
             else if (argument == "--symbols") requestedMode = Mode::Symbols;
             else if (argument == "--semantic") requestedMode = Mode::Semantic;
             else if (argument == "--check") requestedMode = Mode::Check;
+            else if (argument == "--tac") requestedMode = Mode::Tac;
+            else if (argument == "--optimize") requestedMode = Mode::Optimize;
             else isMode = false;
 
             if (isMode) {
