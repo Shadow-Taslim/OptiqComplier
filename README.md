@@ -1,4 +1,4 @@
-# OptiQ — C/C++ Subset Compiler
+# OptiQ — C/C++  Compiler
 
 OptiQ's primary product is a C++17 compiler frontend for a clearly defined common
 subset of C and C++. The repository also preserves the original academic
