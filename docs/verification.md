@@ -1,5 +1,48 @@
 # Verification Record
 
+## Current Windows backend implementation status
+
+**Date:** 7 December 2026
+**Branch:** `feature/backend-and-executable`
+**Result:** MinGW build and registered CTest suites **PASS**.
+
+The complete MinGW build succeeded for both independent compiler projects. The
+latest CTest run passed **13/13 Mini compiler tests** and **125/125 C++ frontend
+tests**. Before adding the dedicated unoptimized executable test, the frontend
+suite had passed 124/124; the current count is 125 because the added test
+exercises `--exe` without `--optimized`.
+
+Automated CTest coverage includes backend assembly generation, optimized and
+unoptimized executable generation and execution, and an executable reading
+standard input. The Windows-only executable tests use the backend smoke example
+to cover arithmetic, calls, control flow, globals, floating-point output, and
+stream input.
+
+Separate manual smoke checks were also run from the built CLI:
+
+```powershell
+.\build\cpp-frontend\optiq_cpp.exe --asm .\examples\cpp-subset\08-backend-smoke.cpp -o .\build\manual-verification\backend-smoke.s
+.\build\cpp-frontend\optiq_cpp.exe --exe .\examples\cpp-subset\08-backend-smoke.cpp -o .\build\manual-verification\backend-smoke.exe
+.\build\manual-verification\backend-smoke.exe
+.\build\cpp-frontend\optiq_cpp.exe --exe --optimized .\examples\cpp-subset\08-backend-smoke.cpp -o .\build\manual-verification\backend-smoke-optimized.exe
+.\build\manual-verification\backend-smoke-optimized.exe
+.\build\cpp-frontend\optiq_cpp.exe --exe .\examples\cpp-subset\09-backend-input.cpp -o .\build\manual-verification\backend-input.exe
+"21" | .\build\manual-verification\backend-input.exe
+```
+
+Assembly generation succeeded. Both executable variants printed
+`answer=42:1.75` and exited with code 42. The input executable read `21`,
+printed `42`, and exited with code 0. These manual and automated checks cover
+the listed smoke programs only; they do not claim coverage for unsupported
+language or runtime features. No TAC verification code or tests were changed.
+
+Exact CTest commands:
+
+```powershell
+ctest --test-dir build/compiler-mingw --output-on-failure
+ctest --test-dir build/cpp-frontend --output-on-failure
+```
+
 ## Week 4 AST and Semantic Verification
 
 **Date:** 3 December 2026

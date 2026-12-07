@@ -58,21 +58,42 @@ record distinguishes local acceptance from the subsequent fresh-archive check.
   tests, and valid/invalid semantic examples without changing the academic
   frontend. Executed results are recorded in `docs/week4-completion.md`.
 
-## Week 5 — Intermediate representation (future; not implemented)
+## Week 5 — Structured TAC and optimization (implemented in the source tree)
 
-- Generate TAC or another documented IR only from semantically accepted ASTs.
-- Define temporaries, labels, control flow, functions, calls, and stream lowering.
-- Add IR verification and golden tests before considering optimization.
+- Generate typed TAC only after successful semantic analysis.
+- Represent scoped variables, temporaries, literals, labels, branches, calls,
+  returns, and stream operations in structured instructions.
+- Provide a separate optimizer for propagation, folding, control-flow
+  reachability, and dead-code removal; `--optimize` remains the TAC display mode.
+- Existing TAC verification ownership is maintained separately by the team.
 
-## Later phases (future; not implemented)
+## Week 6 — Windows assembly and executable generation (implementation present;
+Windows verification pending)
 
-- Only after justification and specification: optimization and backend design.
-- Object code, assembly, linking, runtime support, and executable generation are
-  not implied by lexer/parser completion.
+- Lower structured TAC to x86-64 Windows GNU assembly for MinGW-w64.
+- Apply Windows x64 register/stack calling rules, stack storage, global storage,
+  typed arithmetic/conversions, branches, function calls, and C runtime I/O.
+- Add `--asm`, `--exe`, and optional `--optimized` backend CLI paths.
+- Invoke MinGW-w64 `g++` for assembly and linking; place default executable
+  output under `build/output/`.
+- Add backend assembly unit tests and 64-bit Windows executable integration
+  tests. They are registered in CMake but were not run in the current
+  development environment because its native build tools are unavailable.
+
+## Remaining backend boundaries
+
+- Prototype-only calls are rejected because prototype signatures are absent
+  from the current TAC.
+- TAC currently drops `endl`, so generated programs do not reproduce its
+  newline/flush behavior.
+- Full C++ preprocessing, runtime/library semantics, and cross-translation-unit
+  static initialization are not provided.
+- The academic mini-language compiler remains a separate compiler ending at
+  its own TAC output.
 
 ## Per-phase acceptance rule
 
 A phase is complete only when its specification, implementation, examples, and
-executed tests agree. Existing academic regressions must remain green. Future
-work must not describe tokenization or parsing as evidence that a source program
-is semantically valid or executable.
+executed tests agree. The backend implementation is present, but completion is
+not claimed until the registered tests are actually executed on the target
+MinGW-w64 Windows toolchain. Existing academic regressions must remain green.

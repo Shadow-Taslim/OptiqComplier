@@ -232,8 +232,10 @@ cin >> x;
 std::cin >> x >> y;
 ```
 
-These forms build `StreamOutputNode` or `StreamInputNode` objects. No standard
-library implementation, formatting behavior, or runtime I/O is generated.
+These forms build `StreamOutputNode` or `StreamInputNode` objects. The TAC
+backend lowers `Read`/`Write` through the C runtime `scanf`/`printf` functions
+for the supported scalar and string-literal cases. `endl` is discarded by TAC,
+so it currently has no generated newline or flush behavior.
 
 ## 8. Typed AST and traversal
 
@@ -307,6 +309,9 @@ optiq_cpp --ast program.cpp
 optiq_cpp --symbols program.cpp
 optiq_cpp --semantic program.cpp
 optiq_cpp --check program.cpp
+optiq_cpp --asm program.cpp -o build/output/program.s
+optiq_cpp --exe program.cpp -o build/output/program.exe
+optiq_cpp --exe --optimized program.cpp -o build/output/program-opt.exe
 ```
 
 The default is `--tokens`. All modes accept standard input when no file is given.
@@ -314,13 +319,39 @@ The default is `--tokens`. All modes accept standard input when no file is given
 semantic status/diagnostics; `--check` prints every frontend stage. Exit `0`
 means the requested operation succeeded, `2` means lexical/syntax failure, `3`
 means semantic failure, and `1` means command-line, file-I/O, or internal
-failure. Later phases never run after an earlier-phase failure.
+failure. `--exe` also requires a native 64-bit Windows MinGW-w64 environment;
+backend and toolchain errors return `1`. Later phases never run after an
+earlier-phase failure.
 
-## 11. Out of scope after Week 4
+## 11. Backend contract and remaining limits
+
+The backend consumes structured TAC and emits x86-64 Windows GNU assembler
+syntax for MinGW-w64. It uses Windows x64 register/stack calling rules, stack
+slots for locals and temporaries, zero-initialized globals, static data for
+same-typed literal global initializers, a CRT constructor for remaining global
+initializer TAC, and `printf`/`scanf`/`fflush` for stream I/O.
+`--exe` invokes the MinGW-w64 `g++` driver to assemble and link. The optional
+`--optimized` flag feeds the existing optimizer's TAC copy into either backend
+mode.
+
+Executable generation requires a 64-bit Windows MinGW-w64 installation with
+`g++`, GNU assembler/linker support, and the C runtime. String input is rejected
+because the subset does not define bounded string buffers. Frames requiring
+Windows stack probing are also rejected instead of emitting an unsafe prologue.
+
+The current TAC does not carry explicit conversion instructions or prototype
+signatures. The backend applies widening conversions where the target type is
+available from the destination, a defined function's parameter declarations,
+or `FunctionBegin`; prototype-only calls are rejected. It does not change TAC.
+`endl` is lost before backend lowering. Global initialization order across
+translation units and the full C++ runtime model are not implemented.
+
+## 12. Language features outside the implemented subset
 
 Complete C or C++, pointers, arrays, structs/unions/enums, classes, inheritance,
 templates, function overloading, exceptions, references, casts, switch
 statements, general member/namespace qualification, general shift expressions,
 full preprocessing, full standard-library semantics, return-path completeness,
-TAC, optimization, object code, assembly, linking, and executable generation are
-outside this phase.
+function overloading, object-file generation controls, and general-purpose
+linking/runtime support are outside the subset. The academic `.mc` frontend
+continues to stop at its own TAC output.
