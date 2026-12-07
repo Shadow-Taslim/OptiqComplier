@@ -1,0 +1,13 @@
+{
+  "name": "optiq-compiler-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "check": "node --check index.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}

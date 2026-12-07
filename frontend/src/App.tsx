@@ -1,210 +1,235 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { cpp } from '@codemirror/lang-cpp';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { applyFontSize, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, type FontSize } from './fontSize';
 import { applyTheme, type Theme } from './theme';
 
-type AppProps = {
-  initialTheme: Theme;
-  initialFontSize: FontSize;
+type AppProps = { initialTheme: Theme; initialFontSize: FontSize };
+type TabId = 'Tokens' | 'AST' | 'Symbol Table' | 'TAC' | 'Optimized TAC' | 'Output' | 'Errors';
+type CompilerMode = '--tokens' | '--ast' | '--symbols' | '--tac' | '--optimize' | '--check' | '--semantic';
+type CompilerResponse = { exitCode: number | null; stdout: string; stderr: string; status: string };
+
+const tabs: { id: TabId; mode: CompilerMode }[] = [
+  { id: 'Tokens', mode: '--tokens' },
+  { id: 'AST', mode: '--ast' },
+  { id: 'Symbol Table', mode: '--symbols' },
+  { id: 'TAC', mode: '--tac' },
+  { id: 'Optimized TAC', mode: '--optimize' },
+  { id: 'Output', mode: '--check' },
+  { id: 'Errors', mode: '--semantic' },
+];
+const phases = ['Lexer', 'Parser', 'Semantic', 'TAC', 'Optimize'];
+const phaseForMode: Record<CompilerMode, number> = {
+  '--tokens': 0,
+  '--ast': 1,
+  '--symbols': 2,
+  '--semantic': 2,
+  '--check': 2,
+  '--tac': 3,
+  '--optimize': 4,
 };
+const exampleFiles = import.meta.glob<string>('../../examples/cpp-subset/*.cpp', {
+  eager: true,
+  query: '?raw',
+  import: 'default',
+});
+const examples = Object.entries(exampleFiles)
+  .sort(([left], [right]) => left.localeCompare(right))
+  .map(([path, code]) => ({ name: path.split('/').pop() ?? 'example.cpp', code }));
 
 function BrandMark() {
-  return (
-    <span className="brand-mark" aria-hidden="true">
-      <svg viewBox="0 0 28 28" fill="none">
-        <path d="M14 2.75 24.5 8.5v11L14 25.25 3.5 19.5v-11L14 2.75Z" />
-        <path d="m9 10 5-2.75L19 10v8l-5 2.75L9 18v-8Z" />
-        <path d="M14 7.25v5.5m5-2.75-5 2.75m0 0-5-2.75m5 2.75v5.5" />
-      </svg>
-    </span>
-  );
+  return <span className="brand-mark" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="M14 2.75 24.5 8.5v11L14 25.25 3.5 19.5v-11L14 2.75Z" /><path d="m9 10 5-2.75L19 10v8l-5 2.75L9 18v-8Z" /><path d="M14 7.25v5.5m5-2.75-5 2.75m0 0-5-2.75m5 2.75v5.5" /></svg></span>;
 }
 
 function ThemeIcon({ theme }: { theme: Theme }) {
-  return theme === 'dark' ? (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="3.25" />
-      <path d="M10 1.75v1.5m0 13.5v1.5m8.25-8.25h-1.5m-13.5 0h-1.5m14.08-5.83-1.06 1.06M5.23 14.77l-1.06 1.06m11.66 0-1.06-1.06M5.23 5.23 4.17 4.17" />
-    </svg>
-  ) : (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M16.9 12.1A7 7 0 0 1 7.9 3.1a7.5 7.5 0 1 0 9 9Z" />
-    </svg>
-  );
+  return theme === 'dark'
+    ? <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.25" /><path d="M10 1.75v1.5m0 13.5v1.5m8.25-8.25h-1.5m-13.5 0h-1.5m14.08-5.83-1.06 1.06M5.23 14.77l-1.06 1.06m11.66 0-1.06-1.06M5.23 5.23 4.17 4.17" /></svg>
+    : <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.9 12.1A7 7 0 0 1 7.9 3.1a7.5 7.5 0 1 0 9 9Z" /></svg>;
 }
 
 function App({ initialTheme, initialFontSize }: AppProps) {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [fontSize, setFontSize] = useState<FontSize>(initialFontSize);
   const [source, setSource] = useState('');
+  const [fileName, setFileName] = useState('Untitled.cpp');
+  const [activeTab, setActiveTab] = useState<TabId>('Output');
+  const [results, setResults] = useState<Partial<Record<TabId, CompilerResponse>>>({});
+  const [loadingTab, setLoadingTab] = useState<TabId | null>(null);
+  const [apiConnected, setApiConnected] = useState(false);
+  const requestId = useRef(0);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const result = results[activeTab];
+  const activeMode = tabs.find((tab) => tab.id === activeTab)?.mode ?? '--check';
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
 
   useEffect(() => {
+    fetch('/api/health')
+      .then((response) => setApiConnected(response.ok))
+      .catch(() => setApiConnected(false));
+  }, []);
+
+  useEffect(() => {
     applyTheme(theme);
-    try {
-      window.localStorage.setItem('optiq-studio-theme', theme);
-    } catch {
-      // The theme remains active for this session if storage is unavailable.
-    }
+    try { window.localStorage.setItem('optiq-studio-theme', theme); } catch { /* Session theme remains active. */ }
   }, [theme]);
 
   useEffect(() => {
     applyFontSize(fontSize);
-    try {
-      window.localStorage.setItem('optiq-studio-font-size', String(fontSize));
-    } catch {
-      // The selected size remains active for this session if storage is unavailable.
-    }
+    try { window.localStorage.setItem('optiq-studio-font-size', String(fontSize)); } catch { /* Session size remains active. */ }
   }, [fontSize]);
+
+  async function runTab(tab: TabId) {
+    const mode = tabs.find((item) => item.id === tab)?.mode ?? '--check';
+    const id = ++requestId.current;
+    setLoadingTab(tab);
+    try {
+      const response = await fetch('/api/compile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source, mode }),
+      });
+      const payload = await response.json() as CompilerResponse;
+      setResults((current) => ({ ...current, [tab]: payload }));
+      setApiConnected(true);
+    } catch (error) {
+      setResults((current) => ({
+        ...current,
+        [tab]: { exitCode: null, stdout: '', stderr: error instanceof Error ? error.message : 'Request failed.', status: 'request_error' },
+      }));
+      setApiConnected(false);
+    } finally {
+      if (requestId.current === id) setLoadingTab(null);
+    }
+  }
+
+  function selectTab(tab: TabId) {
+    setActiveTab(tab);
+    void runTab(tab);
+  }
+
+  function compileSource() {
+    setActiveTab('Output');
+    void runTab('Output');
+  }
+
+  function openFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    void file.text().then((text) => {
+      setSource(text);
+      setFileName(file.name.toLowerCase().endsWith('.cpp') ? file.name : `${file.name}.cpp`);
+      setResults({});
+    });
+    event.currentTarget.value = '';
+  }
+
+  function loadExample(event: ChangeEvent<HTMLSelectElement>) {
+    const example = examples.find((item) => item.name === event.currentTarget.value);
+    if (!example) return;
+    setSource(example.code);
+    setFileName(example.name);
+    setResults({});
+    event.currentTarget.value = '';
+  }
+
+  function saveFile() {
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/x-c++src;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName.toLowerCase().endsWith('.cpp') ? fileName : `${fileName}.cpp`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const statusText = loadingTab === activeTab
+    ? 'Compiling'
+    : result?.status === 'success'
+      ? 'Complete'
+      : result
+        ? 'Compiler reported an error'
+        : 'Ready';
 
   return (
     <div className="studio-shell">
       <header className="topbar">
-        <div className="brand-lockup">
-          <BrandMark />
-          <span className="brand-name">OptiQ</span>
-          <span className="brand-divider" />
-          <span className="product-name">Studio</span>
-        </div>
-
-        <nav className="workspace-nav" aria-label="Workspace navigation">
-          <span className="workspace-label" aria-current="page">
-            <span className="workspace-pulse" />
-            <span>C/C++ workspace</span>
-          </span>
-        </nav>
-
+        <div className="brand-lockup"><BrandMark /><span className="brand-name">OptiQ</span><span className="brand-divider" /><span className="product-name">Studio</span></div>
+        <div className="workspace-title"><span className="workspace-kicker">WORKSPACE</span><span className="workspace-name"><span className="workspace-pulse" />C++ workspace</span></div>
         <div className="topbar-actions">
           <span className="language-badge">C++ subset</span>
-          <button
-            className="compile-button"
-            type="button"
-            disabled
-            title="Compiler API integration is not connected yet"
-          >
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="m7 4.75 8 5.25-8 5.25V4.75Z" />
-            </svg>
-            <span>Compile</span>
+          <button className="compile-button" type="button" disabled={loadingTab !== null} onClick={compileSource} title="Compile and check semantics">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4.75 8 5.25-8 5.25V4.75Z" /></svg><span>{loadingTab ? 'Compiling…' : 'Compile'}</span>
           </button>
-          <div className="font-size-controls" role="group" aria-label="Application font size">
-            <button
-              className="font-size-button"
-              type="button"
-              aria-label="Decrease font size"
-              title="Decrease font size"
-              disabled={fontSize <= MIN_FONT_SIZE}
-              onClick={() => setFontSize((size) => Math.max(MIN_FONT_SIZE, size - 1))}
-            >
-              A−
-            </button>
-            <output className="font-size-value" aria-live="polite" aria-label={'Current font size: ' + fontSize + ' pixels'}>
-              {fontSize}px
-            </output>
-            <button
-              className="font-size-button"
-              type="button"
-              aria-label="Increase font size"
-              title="Increase font size"
-              disabled={fontSize >= MAX_FONT_SIZE}
-              onClick={() => setFontSize((size) => Math.min(MAX_FONT_SIZE, size + 1))}
-            >
-              A+
-            </button>
-            <button
-              className="font-size-reset"
-              type="button"
-              aria-label={'Reset font size to ' + DEFAULT_FONT_SIZE + ' pixels'}
-              title="Reset font size to default"
-              disabled={fontSize === DEFAULT_FONT_SIZE}
-              onClick={() => setFontSize(DEFAULT_FONT_SIZE)}
-            >
-              Default
-            </button>
+          <div className="font-size-controls" role="group" aria-label="Editor font size">
+            <button className="font-size-button" type="button" aria-label="Decrease font size" title="Decrease font size" disabled={fontSize <= MIN_FONT_SIZE} onClick={() => setFontSize((size) => Math.max(MIN_FONT_SIZE, size - 1))}>A−</button>
+            <output className="font-size-value" aria-live="polite">{fontSize}px</output>
+            <button className="font-size-button" type="button" aria-label="Increase font size" title="Increase font size" disabled={fontSize >= MAX_FONT_SIZE} onClick={() => setFontSize((size) => Math.min(MAX_FONT_SIZE, size + 1))}>A+</button>
+            <button className="font-size-reset" type="button" aria-label="Reset font size" title="Reset font size" disabled={fontSize === DEFAULT_FONT_SIZE} onClick={() => setFontSize(DEFAULT_FONT_SIZE)}>Reset</button>
           </div>
-          <button
-            className="theme-toggle"
-            type="button"
-            aria-label={'Switch to ' + nextTheme + ' theme'}
-            aria-pressed={theme === 'dark'}
-            title={'Switch to ' + nextTheme + ' theme'}
-            onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
-          >
-            <ThemeIcon theme={theme} />
-          </button>
+          <button className="theme-toggle" type="button" aria-label={`Switch to ${nextTheme} theme`} aria-pressed={theme === 'dark'} title={`Switch to ${nextTheme} theme`} onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}><ThemeIcon theme={theme} /></button>
         </div>
       </header>
+
+      <div className="phasebar" aria-label="Compiler phases">
+        <div className="phase-track">{phases.map((phase, index) => {
+          const current = loadingTab === activeTab && phaseForMode[activeMode] === index;
+          const complete = result?.status === 'success' && phaseForMode[activeMode] >= index;
+          return <div className={`phase-item${current ? ' is-current' : ''}${complete ? ' is-complete' : ''}`} key={phase}>
+            <span className="phase-node">{complete ? '✓' : String(index + 1).padStart(2, '0')}</span><span>{phase}</span>
+          </div>;
+        })}</div>
+        <div className={`compiler-status ${result?.status === 'success' ? 'is-success' : result ? 'is-error' : ''}`} aria-live="polite">
+          <span className="status-dot" />{statusText}
+        </div>
+      </div>
 
       <main className="workbench">
         <section className="workbench-panel source-panel" aria-labelledby="source-heading">
           <div className="panel-heading source-heading">
-            <div className="panel-title-wrap">
-              <span className="panel-indicator source-indicator" />
-              <h1 id="source-heading">Source</h1>
-              <span className="file-chip">Untitled.cpp</span>
-            </div>
+            <div className="panel-title-wrap"><span className="panel-indicator source-indicator" /><h1 id="source-heading">Source</h1><span className="file-chip">{fileName}</span></div>
             <span className="panel-meta">C++17</span>
           </div>
-          <div className="editor-frame">
-            <CodeMirror
-              value={source}
-              height="100%"
-              theme={theme === 'dark' ? oneDark : 'light'}
-              extensions={[cpp()]}
-              onChange={setSource}
-              basicSetup={{
-                foldGutter: false,
-                highlightActiveLineGutter: true,
-                highlightActiveLine: true,
-              }}
-              className="source-editor"
-              aria-label="C++ source editor"
-            />
-            {source.length === 0 && (
-              <div className="editor-placeholder" aria-hidden="true">
-                <span>Start with your C++ subset program</span>
-                <span>Compile results will come from the existing OptiQ C/C++ compiler.</span>
-              </div>
-            )}
+          <div className="editor-toolbar">
+            <div className="editor-file-actions">
+              <input ref={fileInput} className="visually-hidden" type="file" accept=".cpp,.cc,.cxx,.h,.hpp,text/plain" onChange={openFile} aria-label="Choose a C++ source file" />
+              <button type="button" className="editor-action" onClick={() => fileInput.current?.click()}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 8.2 8 2.4l5.8 5.8M8 2.8v10.8M3 13.6h10" /></svg>Open</button>
+              <button type="button" className="editor-action" onClick={saveFile}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h9l2 2v9h-11zM5 2.5v4h6v-4M5 13.5V9h6v4.5" /></svg>Save</button>
+              <select className="editor-action example-picker" aria-label="Load an example" value="" onChange={loadExample}>
+                <option value="" disabled>Examples</option>
+                {examples.map((example) => <option key={example.name} value={example.name}>{example.name}</option>)}
+              </select>
+            </div>
+            <span className="editor-language"><span className="language-dot" />C++</span>
           </div>
+          <div className="editor-frame">
+            <CodeMirror value={source} height="100%" theme={theme === 'dark' ? oneDark : 'light'} extensions={[cpp()]} onChange={setSource}
+              basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLineGutter: true, highlightActiveLine: true }}
+              className="source-editor" aria-label="C++ source editor" />
+            {!source && <div className="editor-placeholder" aria-hidden="true"><span>Start with your C++ subset program</span><span>Use Open or Examples to load source.</span></div>}
+          </div>
+          <div className="editor-footer"><span><span className="footer-dot" />{source.length.toLocaleString()} characters</span><span>UTF-8&nbsp; · &nbsp;C++17</span></div>
         </section>
 
         <section className="workbench-panel output-panel" aria-labelledby="output-heading">
-          <div className="panel-heading">
-            <div className="panel-title-wrap">
-              <span className="panel-indicator output-indicator" />
-              <h2 id="output-heading">Compiler output</h2>
-            </div>
-            <span className="panel-meta">RESULT</span>
+          <div className="panel-heading output-heading">
+            <div className="panel-title-wrap"><span className="panel-indicator output-indicator" /><h2 id="output-heading">Compiler output</h2></div>
+            <div className="api-indicator"><span className={`api-dot${apiConnected ? ' is-connected' : ''}`} />{apiConnected ? 'API connected' : 'API offline'}</div>
           </div>
-          <div className="output-empty">
-            <span className="empty-icon" aria-hidden="true">
-              <svg viewBox="0 0 32 32" fill="none">
-                <path d="M9 4.75h9l6 6v16.5H9V4.75Z" />
-                <path d="M18 4.75v6h6m-11 5h8m-8 4h8m-8 4h5" />
-              </svg>
-            </span>
-            <h3>No compiler result yet</h3>
-            <p>Results will appear here when the compiler API is connected.</p>
+          <div className="tab-strip" role="tablist" aria-label="Compiler output views">
+            {tabs.map((tab) => <button key={tab.id} id={`tab-${tab.id.replaceAll(' ', '-')}`} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls="compiler-panel" className={`output-tab${activeTab === tab.id ? ' is-active' : ''}`} onClick={() => selectTab(tab.id)}>{tab.id}</button>)}
           </div>
-          <div className="output-footer">
-            <span className="connection-dot" />
-            <span>Compiler API not connected</span>
+          <div className="result-toolbar"><span className="result-mode">{activeMode}</span><span className="result-meta">{loadingTab === activeTab ? 'Running compiler…' : result ? `Exit code ${result.exitCode ?? 'unavailable'}` : 'Run a phase to see its output'}</span></div>
+          <div className="result-pane" id="compiler-panel" role="tabpanel" aria-labelledby={`tab-${activeTab.replaceAll(' ', '-')}`} aria-live="polite">
+            {loadingTab === activeTab ? <div className="result-placeholder"><span className="loading-ring" /><strong>Compiling source</strong><span>Waiting for the C++ frontend…</span></div>
+              : result ? <pre className="compiler-result">{[result.stdout, result.stderr].filter(Boolean).join(result.stdout && result.stderr ? '\n' : '') || result.status}</pre>
+                : <div className="result-placeholder"><span className="result-glyph">&lt;/&gt;</span><strong>{activeTab}</strong><span>Select a view to run this compiler phase.</span></div>}
           </div>
+          <div className="output-footer"><span className={`connection-dot${apiConnected ? ' is-connected' : ''}`} /><span>{apiConnected ? 'Connected to OptiQ C++ compiler' : 'Waiting for compiler API'}</span><span className="footer-spacer" />{result && <span>{result.status === 'success' ? 'SUCCESS' : result.status.toUpperCase()}</span>}</div>
         </section>
       </main>
 
-      <footer className="statusbar">
-        <span className="status-left">
-          <span className="status-mark">O</span>
-          OptiQ C/C++ subset
-        </span>
-        <span className="status-right">
-          Theme and font size preferences are saved on this device
-        </span>
-      </footer>
+      <footer className="statusbar"><span className="status-left"><span className="status-mark">O</span>OptiQ Studio<span className="status-separator">/</span>C++ subset</span><span className="status-right">{fileName} <span className="status-separator">·</span> {theme === 'dark' ? 'Dark' : 'Light'} theme</span></footer>
     </div>
   );
 }
