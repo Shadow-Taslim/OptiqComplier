@@ -3,7 +3,7 @@ name: C++ Frontend Build and Test
 
 on:
   push:
-    branches: [symbol-table]
+    branches: [symbol-table, frontend]
   pull_request:
     branches: [main]
 
