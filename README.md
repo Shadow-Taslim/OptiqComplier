@@ -4,11 +4,13 @@ OptiQ's primary product is a C++17 compiler frontend for a clearly defined commo
 subset of C and C++. The repository also preserves the original academic
 mini-language compiler as an independent implementation.
 
-> **Current status:** Weeks 1–6 provide the C/C++ architecture, explicit subset
+> **Current status:** The repository provides the C/C++ architecture, explicit subset
 > specification, Flex lexer, Bison parser, typed AST and visitor, AST printer,
 > scoped symbol table, semantic analyzer, structured diagnostics, CLI modes,
-> examples, automated tests, structured TAC generation, and TAC optimization.
-> Assembly generation and executable generation for C/C++ are not implemented.
+> examples, automated tests, structured TAC generation, TAC optimization, a
+> Windows x86-64 GNU assembly backend, and MinGW-w64 executable generation.
+> The MinGW build and current Windows test suites passed; see the verification
+> record for automated test counts and separate manual smoke checks.
 
 The original `.mc` compiler remains fully available with its Flex/Bison parser,
 AST, semantic analysis, and Three Address Code output. Its pre-migration source
@@ -72,6 +74,10 @@ cmake --build build/cpp-frontend --parallel
 ctest --test-dir build/cpp-frontend --output-on-failure
 ```
 
+Executable generation uses the MinGW-w64 `g++` driver and its GNU assembler,
+linker, and runtime libraries. The CLI can use `OPTIQ_CXX` or `--driver` to
+select a non-default driver.
+
 Windows PowerShell — academic compiler:
 
 ```powershell
@@ -107,6 +113,11 @@ PowerShell equivalents:
 .\build\cpp-frontend\optiq_cpp.exe --check .\examples\cpp-subset\05-semantic-valid.cpp
 .\build\cpp-frontend\optiq_cpp.exe --tac .\examples\cpp-subset\07-tac-control-flow.cpp
 .\build\cpp-frontend\optiq_cpp.exe --optimize .\examples\cpp-subset\07-tac-control-flow.cpp
+New-Item -ItemType Directory -Force .\build\output | Out-Null
+.\build\cpp-frontend\optiq_cpp.exe --asm .\examples\cpp-subset\08-backend-smoke.cpp -o .\build\output\backend-smoke.s
+.\build\cpp-frontend\optiq_cpp.exe --exe .\examples\cpp-subset\08-backend-smoke.cpp -o .\build\output\backend-smoke.exe
+.\build\cpp-frontend\optiq_cpp.exe --exe --optimized .\examples\cpp-subset\08-backend-smoke.cpp -o .\build\output\backend-smoke-opt.exe
+.\build\output\backend-smoke.exe
 Get-Content .\examples\cpp-subset\05-semantic-valid.cpp -Raw | .\build\cpp-frontend\optiq_cpp.exe --check
 ```
 
@@ -120,6 +131,12 @@ Get-Content .\examples\cpp-subset\05-semantic-valid.cpp -Raw | .\build\cpp-front
 - `--tac` generates TAC only after successful parsing and semantic analysis.
 - `--optimize` displays an optimized copy of that TAC; `--tac` remains available
   for comparison with the unoptimized output.
+- `--asm` emits x86-64 Windows GNU assembly to stdout or to `-o OUTPUT`.
+- `--exe` asks MinGW-w64 `g++` to assemble and link a Windows executable. With
+  no `-o`, it writes `build/output/<source-stem>.exe`.
+- `--optimized` selects optimized TAC as the backend input for `--asm` or
+  `--exe`. Existing `--optimize` behavior remains optimized TAC display.
+- `--driver PATH` or `OPTIQ_CXX` selects the compiler driver for `--exe`.
 
 Successful `--check` output includes:
 
@@ -151,8 +168,8 @@ The `--tac` output is produced from a structured IR whose instructions have
 explicit kinds and whose operands carry a kind, value, type, and variable scope
 identity. It represents declarations, assignments, unary/binary operations,
 labels, branches/jumps, parameters/calls, returns, stream reads/writes, and
-function boundaries. The printer is separate from the IR, so future optimization
-and assembly stages can consume instructions directly. TAC generation itself
+function boundaries. The printer is separate from the IR, so optimization and
+assembly consume instructions directly. TAC generation itself
 does not optimize. Preprocessor and namespace directives have no runtime TAC.
 The separate optimizer works within basic blocks for value propagation and
 simplification, builds per-function control flow for unreachable-code removal,
@@ -160,13 +177,11 @@ and preserves calls, stream operations, declarations, and global writes. It is
 conservative around branches, calls, and I/O and does not perform interprocedural
 analysis.
 
-Global `Declare` and initializer `Assign` instructions appear before every
-`FunctionBegin`/`FunctionEnd` region. They describe translation-unit storage
-and initialization, not instructions inside an implicit `main` function. A
-future assembly stage must allocate the global objects and arrange for any
-dynamic initializer expressions to execute according to the language subset's
-initialization rules. The current TAC does not specify a startup routine or
-static data layout.
+Global declarations use zero-initialized storage; same-typed literal global
+initializers are emitted as static data. Other global initializer TAC runs from
+a MinGW CRT constructor before `main`, preserving its generated instruction
+order. Locals and temporaries use stack slots. Cross-translation-unit C++
+static initialization ordering is outside the backend.
 
 Operands retain their source types, while `Assign`, `Parameter`, and `Return`
 do not carry explicit conversion instructions. Semantic analysis currently
@@ -179,14 +194,20 @@ parameter `Declare` instructions, and the function return type is on
 `FunctionBegin`. The current TAC does not retain signatures for declaration-only
 external functions, so it is not self-contained for converting their arguments.
 
-An explicit conversion opcode is therefore a recommended IR extension before
-Week 7 consumes TAC independently of the AST/symbol table: add a `Convert`
-instruction with a typed result temporary and one typed source operand, where
-the result type is the conversion target; emit it before assignment, parameter,
-or return boundaries whenever semantic analysis permits a widening conversion.
-The optimizer should preserve the opcode unless it implements a type-correct
-conversion fold. This extension is proposed here but is not part of the current
-TAC implementation.
+The backend applies supported widening conversions at assignment, defined
+function argument, and return boundaries using typed TAC operands and parameter
+declarations. Calls to prototype-only functions are rejected because TAC does
+not retain their parameter signatures.
+
+TAC currently discards `endl`, so the backend cannot reproduce its newline or
+flush behavior. The backend uses MinGW-w64 x86-64 COFF assembly, Windows x64
+calling rules, and C runtime `printf`/`scanf`/`fflush` for stream operations. Assembly
+text can be emitted without the external toolchain; executable generation is
+Windows-only and requires a 64-bit MinGW-w64 `g++` driver with GNU assembler,
+linker, and C runtime support. GCC and C++ standard-library runtimes are linked
+statically where available. String input is rejected because the language has no
+bounded string-buffer model, and stack frames requiring Windows stack probing are
+rejected explicitly.
 
 ```powershell
 .\build\cpp-frontend\optiq_cpp.exe --tac .\examples\cpp-subset\07-tac-control-flow.cpp
@@ -249,13 +270,19 @@ semantic error · `1` internal error.
 
 ## Verification
 
-Week 4 executes **13 academic CTest tests** and **116 C/C++ CTest tests**. The
-C/C++ total includes 18 lexer categories, 40 Week 3 parser/structural tests, 12
-new AST visitor/structure tests, 26 semantic tests, 10 symbol/scope tests, and
-10 CLI tests. The authoritative executed results are in
-[docs/verification.md](docs/verification.md) and
-[docs/week4-completion.md](docs/week4-completion.md). Windows commands are
-provided but are not claimed as executed in that Linux record.
+The historical Week 4 record reports **13 academic CTest tests** and **116
+C/C++ CTest tests**. On the MinGW-w64 Windows build, both projects built
+successfully; CTest passed **13/13 Mini compiler tests** and **125/125 C++
+frontend tests**. The frontend count includes optimized and unoptimized
+executable integration tests and standard-input runtime coverage.
+
+Separate manual smoke checks successfully generated assembly, generated and ran
+normal and optimized executables, and ran an executable reading standard input.
+Both smoke executables printed `answer=42:1.75` and exited with code 42; the
+input executable read `21`, printed `42`, and exited with code 0. These checks
+cover the documented smoke programs only; they do not verify unsupported
+language or runtime features. See [docs/verification.md](docs/verification.md)
+for commands, outcomes, and the distinction between manual checks and CTest.
 
 ## Branch preservation
 
@@ -285,8 +312,8 @@ does not claim C/C++ frontend features.
 ## Out of scope after Week 6
 
 Complete C or C++, full preprocessing, full standard-library semantics,
-function overloading, complete return-path analysis, machine code, linking, and
-executables. Parsing success alone does not imply
+function overloading, complete return-path analysis, machine code, and general
+link/runtime support beyond the MinGW CRT path. Parsing success alone does not imply
 semantic validity; semantic success does not imply linking or runtime success.
 
 ## License

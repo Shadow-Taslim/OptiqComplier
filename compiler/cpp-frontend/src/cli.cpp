@@ -1,24 +1,28 @@
 #include <fstream>
+#include <cstdlib>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <string>
 
 #include "optiq/cpp/ast_printer.hpp"
+#include "optiq/cpp/backend.hpp"
 #include "optiq/cpp/lexer.hpp"
 #include "optiq/cpp/parser.hpp"
 #include "optiq/cpp/semantic.hpp"
 #include "optiq/cpp/optimizer.hpp"
 #include "optiq/cpp/symbol_table.hpp"
 #include "optiq/cpp/tac.hpp"
+#include "optiq/cpp/toolchain.hpp"
 
 namespace {
 
-enum class Mode { Tokens, Parse, Ast, Symbols, Semantic, Check, Tac, Optimize };
+enum class Mode { Tokens, Parse, Ast, Symbols, Semantic, Check, Tac, Optimize, Assembly, Executable };
 
 void printUsage(std::ostream& output) {
-    output << "Usage: optiq_cpp [--tokens|--parse|--ast|--symbols|--semantic|--check|--tac|--optimize] <source-file>\n"
-              "       optiq_cpp [--tokens|--parse|--ast|--symbols|--semantic|--check|--tac|--optimize] < source-file\n"
+    output << "Usage: optiq_cpp [MODE] [--optimized] [-o OUTPUT] [--driver G++] <source-file>\n"
+              "       optiq_cpp [MODE] [--optimized] [-o OUTPUT] [--driver G++] < source-file\n"
               "\n"
               "Process the documented OptiQ C/C++ common subset.\n"
               "Semantic analysis is a separate phase after successful parsing.\n"
@@ -32,6 +36,11 @@ void printUsage(std::ostream& output) {
               "  --check    Run the complete frontend through semantic validation\n"
               "  --tac      Generate and display structured Three Address Code (TAC)\n"
               "  --optimize Generate and display optimized TAC (original: --tac)\n"
+              "  --asm      Emit x86-64 Windows GNU assembly (.s); -o writes a file\n"
+              "  --exe      Assemble and link a Windows executable with MinGW g++\n"
+              "  --optimized  Feed optimized TAC to --asm or --exe\n"
+              "  --driver G++  Select the MinGW-w64 compiler driver (default: g++ or OPTIQ_CXX)\n"
+              "  -o OUTPUT  Assembly or executable output path\n"
               "  --help     Display this help text\n";
 }
 
@@ -68,7 +77,9 @@ void printSemanticDiagnostic(const std::string& sourceName,
     }
 }
 
-int runParser(const std::string& source, const std::string& sourceName, Mode mode) {
+int runParser(const std::string& source, const std::string& sourceName, Mode mode,
+              const std::string& outputPath, const std::string& compilerDriver,
+              bool optimizedBackendInput) {
     const auto result = optiq::cpp::parse(source, sourceName);
     for (const auto& diagnostic : result.lexicalDiagnostics) {
         printDiagnostic(sourceName, "lexical error", diagnostic);
@@ -86,7 +97,8 @@ int runParser(const std::string& source, const std::string& sourceName, Mode mod
                   << (result.lexicalDiagnostics.empty() ? "FAILED" : "NOT RUN") << '\n'
                   << "AST: NOT GENERATED\n";
         if (mode == Mode::Symbols || mode == Mode::Semantic || mode == Mode::Check ||
-            mode == Mode::Tac || mode == Mode::Optimize) {
+            mode == Mode::Tac || mode == Mode::Optimize || mode == Mode::Assembly ||
+            mode == Mode::Executable) {
             std::cout << "Symbol Table: NOT GENERATED\nSemantic Analysis: NOT RUN\n";
         }
         return 2;
@@ -119,14 +131,39 @@ int runParser(const std::string& source, const std::string& sourceName, Mode mod
         return semanticSuccess ? 0 : 3;
     }
 
-    if (mode == Mode::Tac || mode == Mode::Optimize) {
+    if (mode == Mode::Tac || mode == Mode::Optimize || mode == Mode::Assembly || mode == Mode::Executable) {
         if (!semanticSuccess) return 3;
-        const auto original = optiq::cpp::generateTac(*result.program, analyzer.symbolTable());
-        if (mode == Mode::Optimize)
-            optiq::cpp::printTac(optiq::cpp::optimizeTac(original), std::cout);
-        else
-            optiq::cpp::printTac(original, std::cout);
+        try {
+        auto tac = optiq::cpp::generateTac(*result.program, analyzer.symbolTable());
+        if (mode == Mode::Optimize || optimizedBackendInput) tac = optiq::cpp::optimizeTac(tac);
+        if (mode == Mode::Optimize) optiq::cpp::printTac(tac, std::cout);
+        else if (mode == Mode::Tac) optiq::cpp::printTac(tac, std::cout);
+        else if (mode == Mode::Assembly) {
+            if (outputPath.empty()) std::cout << optiq::cpp::emitWindowsX64Assembly(tac, {sourceName});
+            else {
+                optiq::cpp::writeAssemblyFile(tac, outputPath, sourceName);
+                std::cout << "Assembly written to " << outputPath << '\n';
+            }
+        } else {
+            std::filesystem::path executable = outputPath;
+            if (executable.empty()) {
+                if (sourceName == "<stdin>") {
+                    std::cerr << "Error: --exe with stdin requires -o OUTPUT\n";
+                    return 1;
+                }
+                executable = std::filesystem::path("build/output") /
+                    (std::filesystem::path(sourceName).stem().string() + ".exe");
+            }
+            optiq::cpp::buildWindowsExecutable(tac, executable, compilerDriver, sourceName);
+            std::cout << "Executable written to " << executable.string() << '\n';
+        }
         return 0;
+        } catch (const std::exception& error) {
+            const char* phase = (mode == Mode::Assembly || mode == Mode::Executable)
+                ? "Backend/toolchain error: " : "TAC error: ";
+            std::cerr << phase << error.what() << '\n';
+            return 1;
+        }
     }
 
     std::cout << "OptiQ Compiler\n\n"
@@ -150,12 +187,28 @@ int main(int argc, char** argv) {
     try {
         Mode mode = Mode::Tokens;
         bool modeSelected = false;
+        bool optimizedBackendInput = false;
         std::string path;
+        std::string outputPath;
+        const char* configuredDriver = std::getenv("OPTIQ_CXX");
+        std::string compilerDriver = configuredDriver && *configuredDriver ? configuredDriver : "g++";
         for (int i = 1; i < argc; ++i) {
             const std::string argument = argv[i];
             if (argument == "--help" || argument == "-h") {
                 printUsage(std::cout);
                 return 0;
+            }
+
+            if (argument == "--optimized") { optimizedBackendInput = true; continue; }
+            if (argument == "-o" || argument == "--output" || argument == "--driver") {
+                if (i + 1 >= argc) {
+                    std::cerr << "Error: " << argument << " requires a value\n";
+                    return 1;
+                }
+                const std::string value = argv[++i];
+                if (argument == "--driver") compilerDriver = value;
+                else outputPath = value;
+                continue;
             }
 
             Mode requestedMode = mode;
@@ -168,6 +221,8 @@ int main(int argc, char** argv) {
             else if (argument == "--check") requestedMode = Mode::Check;
             else if (argument == "--tac") requestedMode = Mode::Tac;
             else if (argument == "--optimize") requestedMode = Mode::Optimize;
+            else if (argument == "--asm") requestedMode = Mode::Assembly;
+            else if (argument == "--exe") requestedMode = Mode::Executable;
             else isMode = false;
 
             if (isMode) {
@@ -207,7 +262,16 @@ int main(int argc, char** argv) {
         }
 
         const std::string sourceName = path.empty() ? "<stdin>" : path;
-        if (mode != Mode::Tokens) return runParser(source, sourceName, mode);
+        if (optimizedBackendInput && mode != Mode::Assembly && mode != Mode::Executable) {
+            std::cerr << "Error: --optimized is only valid with --asm or --exe\n";
+            return 1;
+        }
+        if (!outputPath.empty() && mode != Mode::Assembly && mode != Mode::Executable) {
+            std::cerr << "Error: -o is only valid with --asm or --exe\n";
+            return 1;
+        }
+        if (mode != Mode::Tokens) return runParser(source, sourceName, mode, outputPath,
+                                                    compilerDriver, optimizedBackendInput);
 
         const auto result = optiq::cpp::tokenize(source);
         printTokens(result.tokens);

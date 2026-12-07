@@ -55,8 +55,15 @@ add_library(optiq_cpp_optimizer src/optimizer.cpp)
 target_include_directories(optiq_cpp_optimizer PUBLIC include)
 target_link_libraries(optiq_cpp_optimizer PUBLIC optiq_cpp_tac)
 
+add_library(optiq_cpp_backend
+    src/backend.cpp
+    src/toolchain.cpp
+)
+target_include_directories(optiq_cpp_backend PUBLIC include)
+target_link_libraries(optiq_cpp_backend PUBLIC optiq_cpp_tac)
+
 add_executable(optiq_cpp src/cli.cpp)
-target_link_libraries(optiq_cpp PRIVATE optiq_cpp_parser optiq_cpp_semantic optiq_cpp_tac optiq_cpp_optimizer)
+target_link_libraries(optiq_cpp PRIVATE optiq_cpp_parser optiq_cpp_semantic optiq_cpp_tac optiq_cpp_optimizer optiq_cpp_backend)
 
 if(OPTIQ_CPP_BUILD_TESTS)
     enable_testing()
@@ -212,6 +219,10 @@ if(OPTIQ_CPP_BUILD_TESTS)
     target_link_libraries(optiq_cpp_optimizer_tests PRIVATE optiq_cpp_optimizer)
     add_test(NAME cpp_tac_optimizations COMMAND optiq_cpp_optimizer_tests)
 
+    add_executable(optiq_cpp_backend_tests ../../tests/cpp-frontend/backend_tests.cpp)
+    target_link_libraries(optiq_cpp_backend_tests PRIVATE optiq_cpp_backend)
+    add_test(NAME cpp_backend_assembly COMMAND optiq_cpp_backend_tests)
+
     add_test(NAME cpp_cli_sample
         COMMAND ${CMAKE_COMMAND}
             -DCLI=$<TARGET_FILE:optiq_cpp>
@@ -292,4 +303,46 @@ if(OPTIQ_CPP_BUILD_TESTS)
             -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/07-tac-control-flow.cpp
             -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_optimize_test.cmake
     )
+    add_test(NAME cpp_cli_assembly
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:optiq_cpp>
+            -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/08-backend-smoke.cpp
+            -DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/backend-smoke.s
+            -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_assembly_test.cmake
+    )
+    if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+        add_test(NAME cpp_cli_executable
+            COMMAND ${CMAKE_COMMAND}
+                -DCLI=$<TARGET_FILE:optiq_cpp>
+                -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/08-backend-smoke.cpp
+                -DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/backend-smoke.exe
+                -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}
+                -DEXPECT_EXIT=42
+                -DEXPECT_OUTPUT=answer=42:1.75
+                -DOPTIMIZED=ON
+                -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_executable_test.cmake
+        )
+        add_test(NAME cpp_cli_executable_unoptimized
+            COMMAND ${CMAKE_COMMAND}
+                -DCLI=$<TARGET_FILE:optiq_cpp>
+                -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/08-backend-smoke.cpp
+                -DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/backend-smoke-unoptimized.exe
+                -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}
+                -DEXPECT_EXIT=42
+                -DEXPECT_OUTPUT=answer=42:1.75
+                -DOPTIMIZED=OFF
+                -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_executable_test.cmake
+        )
+        add_test(NAME cpp_cli_stream_input
+            COMMAND ${CMAKE_COMMAND}
+                -DCLI=$<TARGET_FILE:optiq_cpp>
+                -DSOURCE_FILE=${PROJECT_SOURCE_DIR}/../../examples/cpp-subset/09-backend-input.cpp
+                -DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/backend-input.exe
+                -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}
+                -DINPUT_TEXT=21
+                -DEXPECT_EXIT=0
+                -DEXPECT_OUTPUT=42
+                -P ${PROJECT_SOURCE_DIR}/../../tests/cpp-frontend/cli_executable_test.cmake
+        )
+    endif()
 endif()

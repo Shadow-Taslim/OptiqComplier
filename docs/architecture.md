@@ -30,7 +30,9 @@ Typed C/C++ AST + visitor                          Three Address Code
 Scoped symbol table + semantic analysis
           │
           ├── Located SEM diagnostics
-          └── Future Week 5 IR → optimization → backend
+          └── Structured TAC → optional optimization → x64 Windows backend
+                                                    ├── GNU assembly
+                                                    └── MinGW assembly/link driver
 ```
 
 The two CMake projects produce separate executables, `optiq_cpp` and
@@ -59,7 +61,11 @@ Paths below are relative to `compiler/cpp-frontend/`.
 | Symbol table | `include/optiq/cpp/symbol_table.hpp`, `src/symbol_table.cpp` | Variables/functions/parameters, nested scopes, lookup, and table output. |
 | Semantic analyzer | `include/optiq/cpp/semantic.hpp`, `src/semantic.cpp` | AST visitor for declarations, names, calls, types, returns, conditions, and loop context. |
 | Token names | `src/token.cpp` | Stable uppercase names for token output and tests. |
-| CLI | `src/cli.cpp` | Tokens, parse, AST, symbols, semantic, check, file/stdin input, and exit codes. |
+| Structured TAC | `include/optiq/cpp/tac.hpp`, `src/tac.cpp` | Typed operands and instructions for expressions, control flow, functions, and streams. |
+| TAC optimizer | `include/optiq/cpp/optimizer.hpp`, `src/optimizer.cpp` | Optional basic-block propagation, folding, reachability, and dead-code removal. |
+| Assembly backend | `include/optiq/cpp/backend.hpp`, `src/backend.cpp` | Lowers TAC to MinGW x86-64 GNU assembler syntax and Windows x64 ABI. |
+| Toolchain integration | `include/optiq/cpp/toolchain.hpp`, `src/toolchain.cpp` | Writes `.s` and invokes MinGW `g++` to assemble/link a Windows executable. |
+| CLI | `src/cli.cpp` | Tokens through executable output, optional optimized TAC, file/stdin, and exit codes. |
 
 See [ast-design.md](ast-design.md), [symbol-table.md](symbol-table.md), and
 [semantic-analysis.md](semantic-analysis.md) for phase contracts and rules.
@@ -112,10 +118,10 @@ The formal grammar and semantic rules remain in
 
 | Executable/mode | Exit code | Meaning |
 | --- | --- | --- |
-| `optiq_cpp` | `0` | Requested tokenization, parsing, AST printing, or semantic validation succeeded |
+| `optiq_cpp` | `0` | Requested frontend, TAC, assembly, or executable operation succeeded |
 | `optiq_cpp` | `2` | One or more lexical or syntax diagnostics |
 | `optiq_cpp` | `3` | One or more C/C++ semantic errors |
-| `optiq_cpp` | `1` | Command-line, file-I/O, or internal error |
+| `optiq_cpp` | `1` | Command-line, file-I/O, backend, or toolchain error |
 | `optiq_cli` | `0` | Mini-language program compiled to TAC |
 | `optiq_cli` | `2` | Mini-language lexical or syntax error |
 | `optiq_cli` | `3` | Mini-language semantic error |
@@ -134,8 +140,11 @@ notes. Token mode retains its Week 2 diagnostic format.
 4. Twelve Week 4 visitor/AST structure tests.
 5. Twenty-six Week 4 semantic acceptance/rejection tests.
 6. Ten Week 4 symbol/scope tests.
-7. Ten C/C++ CLI tests, including all four semantic commands.
-8. Thirteen unchanged academic unit, golden, and CLI tests.
+7. TAC generation and optimizer tests.
+8. C/C++ backend assembly unit tests.
+9. Twelve existing C/C++ CLI tests plus one assembly-output test; two
+   executable integration tests are added on 64-bit Windows.
+10. Thirteen unchanged academic unit, golden, and CLI tests.
 
 The suites run separately with `make test-cpp` and `make test-mini`, or together
 with `make test`.
@@ -146,7 +155,9 @@ with `make test`.
 `compiler/cpp-frontend/CMakeLists.txt` is the standalone C/C++ project. The root
 Makefile supplies convenience targets but does not create a dependency between
 either compiler. CMake generates scanner/parser sources inside the selected
-build directory.
+build directory. Backend integration tests generate assembly and executables
+inside the CMake binary directory. Executable mode invokes the MinGW-w64 GNU
+compiler driver and does not modify the academic target.
 
 The verified Week 4 environment is GNU C++ 12.2, Flex 2.6.4, Bison 3.8.2, and
 CMake 3.25.1 on Linux. Windows PowerShell commands use win_flex/win_bison with
