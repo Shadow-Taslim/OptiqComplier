@@ -80,7 +80,11 @@ function App({ initialTheme, initialFontSize }: AppProps) {
 
   useEffect(() => {
     fetch(apiUrl('/api/health'))
-      .then((response) => setApiConnected(response.ok))
+      .then(async (response) => {
+        if (!response.ok) { setApiConnected(false); return; }
+        const data = await response.json().catch(() => null) as { status?: string } | null;
+        setApiConnected(data?.status === 'ok');
+      })
       .catch(() => setApiConnected(false));
   }, []);
 
@@ -104,7 +108,15 @@ function App({ initialTheme, initialFontSize }: AppProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ source, mode }),
       });
-      const payload = await response.json() as CompilerResponse;
+      const body = await response.text();
+      let payload: CompilerResponse;
+      try {
+        payload = JSON.parse(body) as CompilerResponse;
+      } catch {
+        throw new Error(apiBase
+          ? `No compiler API at ${apiBase}. Start the OptiQ server there (cd server; npm start), then reload.`
+          : 'No compiler API connected. Start the OptiQ server (cd server; npm start), then open this page with ?api=http://localhost:3001');
+      }
       setResults((current) => ({ ...current, [tab]: payload }));
       setApiConnected(true);
     } catch (error) {
