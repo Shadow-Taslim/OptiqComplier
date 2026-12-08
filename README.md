@@ -316,6 +316,50 @@ function overloading, complete return-path analysis, machine code, and general
 link/runtime support beyond the MinGW CRT path. Parsing success alone does not imply
 semantic validity; semantic success does not imply linking or runtime success.
 
+## Compiler API and OptiQ Studio
+
+The repository includes an Express compiler API (`server/`) and the OptiQ Studio
+web IDE (`frontend/`, React + TypeScript + Vite + CodeMirror).
+
+Build the C/C++ frontend first (see above), then start the API:
+
+```sh
+cd server
+npm install
+npm start          # http://localhost:3001
+```
+
+Endpoints: `GET /api/health` and `POST /api/compile` with JSON
+`{ "source": "...", "mode": "--check" }`. Supported modes: `--tokens`, `--parse`,
+`--ast`, `--symbols`, `--semantic`, `--check`, `--tac`, `--optimize`.
+
+Run the Studio frontend in development (Vite proxies `/api` to port 3001):
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+For a single-port production setup, build the frontend first
+(`cd frontend && npm run build`); `node server/index.js` then serves
+`frontend/dist` alongside the API.
+
+Configuration: `PORT` (default 3001), `OPTIQ_COMPILER` (explicit path to the
+`optiq_cpp` binary; defaults to `build/cpp-frontend/optiq_cpp`, with `.exe` on
+Windows), and `OPTIQ_COMPILER_PATH` (extra directories prepended to the compiler
+process `PATH`, for example a MinGW-w64 `bin` directory).
+
+### Docker
+
+```sh
+docker build -t optiq-studio .
+docker run -p 3001:3001 optiq-studio
+```
+
+The image builds the C/C++ compiler and the Studio frontend, then serves the
+IDE and the compiler API together on port 3001.
+
 ## License
 
 MIT
