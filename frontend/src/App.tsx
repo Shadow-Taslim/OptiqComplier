@@ -11,6 +11,20 @@ type TabId = 'Tokens' | 'AST' | 'Symbol Table' | 'TAC' | 'Optimized TAC' | 'Outp
 type CompilerMode = '--tokens' | '--ast' | '--symbols' | '--tac' | '--optimize' | '--check' | '--semantic';
 type CompilerResponse = { exitCode: number | null; stdout: string; stderr: string; status: string };
 
+const apiBase = (() => {
+  try {
+    const fromQuery = new URLSearchParams(window.location.search).get('api');
+    if (fromQuery !== null) {
+      const value = fromQuery.replace(/\/+$/, '');
+      if (value) window.localStorage.setItem('optiq-api-base', value);
+      else window.localStorage.removeItem('optiq-api-base');
+      return value;
+    }
+    return window.localStorage.getItem('optiq-api-base') ?? '';
+  } catch { return ''; }
+})();
+const apiUrl = (path: string) => `${apiBase}${path}`;
+
 const tabs: { id: TabId; mode: CompilerMode }[] = [
   { id: 'Tokens', mode: '--tokens' },
   { id: 'AST', mode: '--ast' },
@@ -65,7 +79,7 @@ function App({ initialTheme, initialFontSize }: AppProps) {
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
 
   useEffect(() => {
-    fetch('/api/health')
+    fetch(apiUrl('/api/health'))
       .then((response) => setApiConnected(response.ok))
       .catch(() => setApiConnected(false));
   }, []);
@@ -85,7 +99,7 @@ function App({ initialTheme, initialFontSize }: AppProps) {
     const id = ++requestId.current;
     setLoadingTab(tab);
     try {
-      const response = await fetch('/api/compile', {
+      const response = await fetch(apiUrl('/api/compile'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ source, mode }),
@@ -225,7 +239,7 @@ function App({ initialTheme, initialFontSize }: AppProps) {
               : result ? <pre className="compiler-result">{[result.stdout, result.stderr].filter(Boolean).join(result.stdout && result.stderr ? '\n' : '') || result.status}</pre>
                 : <div className="result-placeholder"><span className="result-glyph">&lt;/&gt;</span><strong>{activeTab}</strong><span>Select a view to run this compiler phase.</span></div>}
           </div>
-          <div className="output-footer"><span className={`connection-dot${apiConnected ? ' is-connected' : ''}`} /><span>{apiConnected ? 'Connected to OptiQ C++ compiler' : 'Waiting for compiler API'}</span><span className="footer-spacer" />{result && <span>{result.status === 'success' ? 'SUCCESS' : result.status.toUpperCase()}</span>}</div>
+          <div className="output-footer"><span className={`connection-dot${apiConnected ? ' is-connected' : ''}`} /><span>{apiConnected ? 'Connected to OptiQ C++ compiler' : apiBase ? `Waiting for compiler API at ${apiBase}` : 'Waiting for compiler API — start the server or add ?api=http://localhost:3001'}</span><span className="footer-spacer" />{result && <span>{result.status === 'success' ? 'SUCCESS' : result.status.toUpperCase()}</span>}</div>
         </section>
       </main>
 
