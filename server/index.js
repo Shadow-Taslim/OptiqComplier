@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import express from 'express';
@@ -12,8 +13,15 @@ const modes = new Set([
   '--tokens', '--parse', '--ast', '--symbols', '--semantic', '--check', '--tac', '--optimize',
 ]);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const compilerPath = path.join(repoRoot, 'build', 'cpp-frontend', 'optiq_cpp.exe');
-const mingwBin = 'C:\\Users\\USER\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\\mingw64\\bin';
+const defaultCompilerBinary = process.platform === 'win32' ? 'optiq_cpp.exe' : 'optiq_cpp';
+const compilerPath = process.env.OPTIQ_COMPILER
+  ? path.resolve(process.env.OPTIQ_COMPILER)
+  : path.join(repoRoot, 'build', 'cpp-frontend', defaultCompilerBinary);
+const defaultMingwBin = 'C:\\Users\\USER\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\\mingw64\\bin';
+const extraCompilerPath = (process.env.OPTIQ_COMPILER_PATH ?? (process.platform === 'win32' ? defaultMingwBin : ''))
+  .split(path.delimiter)
+  .filter(Boolean)
+  .filter((entry) => existsSync(entry));
 
 const compilerEnv = { ...process.env };
 const inheritedPath = Object.entries(compilerEnv)
@@ -22,7 +30,7 @@ const inheritedPath = Object.entries(compilerEnv)
 for (const key of Object.keys(compilerEnv)) {
   if (key.toUpperCase() === 'PATH') delete compilerEnv[key];
 }
-compilerEnv.PATH = [mingwBin, ...inheritedPath].filter(Boolean).join(path.delimiter);
+compilerEnv.PATH = [...extraCompilerPath, ...inheritedPath].filter(Boolean).join(path.delimiter);
 
 app.use(express.json({ limit: '300kb', strict: true }));
 
@@ -97,6 +105,17 @@ app.use((error, _req, res, _next) => {
   return res.status(500).json({ exitCode: null, stdout: '', stderr: 'Internal server error.', status: 'error' });
 });
 
+const frontendDist = existsSync(path.join(repoRoot, 'dist'))
+  ? path.join(repoRoot, 'dist')
+  : path.join(repoRoot, 'frontend', 'dist');
+if (existsSync(frontendDist)) {
+  app.use(express.static(frontendDist));
+  app.get(/^\/(?!api\/).*/, (_req, res) => {
+    res.sendFile(path.join(frontendDist, 'index.html'));
+  });
+}
+
 app.listen(port, () => {
   console.log(`OptiQ compiler API listening on port ${port}`);
+  console.log(`Compiler binary: ${compilerPath}`);
 });
