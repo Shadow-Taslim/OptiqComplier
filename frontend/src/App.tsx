@@ -7,8 +7,8 @@ import { applyFontSize, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, type Fo
 import { applyTheme, type Theme } from './theme';
 
 type AppProps = { initialTheme: Theme; initialFontSize: FontSize };
-type TabId = 'Tokens' | 'AST' | 'Symbol Table' | 'TAC' | 'Optimized TAC' | 'Output' | 'Errors';
-type CompilerMode = '--tokens' | '--ast' | '--symbols' | '--tac' | '--optimize' | '--check' | '--semantic';
+type TabId = 'Tokens' | 'AST' | 'Symbol Table' | 'TAC' | 'Optimized TAC' | 'Output' | 'Run' | 'Errors';
+type CompilerMode = '--tokens' | '--ast' | '--symbols' | '--tac' | '--optimize' | '--check' | '--semantic' | '--exe';
 type CompilerResponse = { exitCode: number | null; stdout: string; stderr: string; status: string };
 
 const apiBase = (() => {
@@ -32,9 +32,10 @@ const tabs: { id: TabId; mode: CompilerMode }[] = [
   { id: 'TAC', mode: '--tac' },
   { id: 'Optimized TAC', mode: '--optimize' },
   { id: 'Output', mode: '--check' },
+  { id: 'Run', mode: '--exe' },
   { id: 'Errors', mode: '--semantic' },
 ];
-const phases = ['Lexer', 'Parser', 'Semantic', 'TAC', 'Optimize'];
+const phases = ['Lexer', 'Parser', 'Semantic', 'TAC', 'Optimize', 'Run'];
 const phaseForMode: Record<CompilerMode, number> = {
   '--tokens': 0,
   '--ast': 1,
@@ -43,6 +44,7 @@ const phaseForMode: Record<CompilerMode, number> = {
   '--check': 2,
   '--tac': 3,
   '--optimize': 4,
+  '--exe': 5,
 };
 const exampleFiles = import.meta.glob<string>('../../examples/cpp-subset/*.cpp', {
   eager: true,
@@ -67,6 +69,7 @@ function App({ initialTheme, initialFontSize }: AppProps) {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [fontSize, setFontSize] = useState<FontSize>(initialFontSize);
   const [source, setSource] = useState('');
+  const [programInput, setProgramInput] = useState('');
   const [fileName, setFileName] = useState('Untitled.cpp');
   const [activeTab, setActiveTab] = useState<TabId>('Output');
   const [results, setResults] = useState<Partial<Record<TabId, CompilerResponse>>>({});
@@ -100,13 +103,14 @@ function App({ initialTheme, initialFontSize }: AppProps) {
 
   async function runTab(tab: TabId) {
     const mode = tabs.find((item) => item.id === tab)?.mode ?? '--check';
+    const isRun = tab === 'Run';
     const id = ++requestId.current;
     setLoadingTab(tab);
     try {
-      const response = await fetch(apiUrl('/api/compile'), {
+      const response = await fetch(apiUrl(isRun ? '/api/run' : '/api/compile'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source, mode }),
+        body: JSON.stringify(isRun ? { source, input: programInput } : { source, mode }),
       });
       const body = await response.text();
       let payload: CompilerResponse;
@@ -132,12 +136,18 @@ function App({ initialTheme, initialFontSize }: AppProps) {
 
   function selectTab(tab: TabId) {
     setActiveTab(tab);
+    if (tab === 'Run' && !source.trim()) return;
     void runTab(tab);
   }
 
   function compileSource() {
     setActiveTab('Output');
     void runTab('Output');
+  }
+
+  function runProgram() {
+    setActiveTab('Run');
+    void runTab('Run');
   }
 
   function openFile(event: ChangeEvent<HTMLInputElement>) {
@@ -170,12 +180,18 @@ function App({ initialTheme, initialFontSize }: AppProps) {
   }
 
   const statusText = loadingTab === activeTab
-    ? 'Compiling'
+    ? (activeTab === 'Run' ? 'Running' : 'Compiling')
     : result?.status === 'success'
       ? 'Complete'
-      : result
-        ? 'Compiler reported an error'
-        : 'Ready';
+      : result?.status === 'compile_error'
+        ? 'Compilation failed'
+        : result
+          ? (activeTab === 'Run' ? 'Program exited with error' : 'Compiler reported an error')
+          : 'Ready';
+
+  const combinedOutput = result
+    ? [result.stdout, result.stderr].filter(Boolean).join(result.stdout && result.stderr ? '\n' : '')
+    : '';
 
   return (
     <div className="studio-shell">
@@ -184,8 +200,11 @@ function App({ initialTheme, initialFontSize }: AppProps) {
         <div className="workspace-title"><span className="workspace-kicker">WORKSPACE</span><span className="workspace-name"><span className="workspace-pulse" />C++ workspace</span></div>
         <div className="topbar-actions">
           <span className="language-badge">C++ subset</span>
-          <button className="compile-button" type="button" disabled={loadingTab !== null} onClick={compileSource} title="Compile and check semantics">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4.75 8 5.25-8 5.25V4.75Z" /></svg><span>{loadingTab ? 'Compiling…' : 'Compile'}</span>
+          <button className="compile-button compile-button--secondary" type="button" disabled={loadingTab !== null} onClick={compileSource} title="Compile and check semantics">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.25 5.75 8.5 13.5 4.25 9.25" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" /></svg><span>{loadingTab && loadingTab !== 'Run' ? 'Compiling…' : 'Compile'}</span>
+          </button>
+          <button className="compile-button" type="button" disabled={loadingTab !== null} onClick={runProgram} title="Compile executable and run with Program Input">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4.75 8 5.25-8 5.25V4.75Z" /></svg><span>{loadingTab === 'Run' ? 'Running…' : 'Run'}</span>
           </button>
           <div className="font-size-controls" role="group" aria-label="Editor font size">
             <button className="font-size-button" type="button" aria-label="Decrease font size" title="Decrease font size" disabled={fontSize <= MIN_FONT_SIZE} onClick={() => setFontSize((size) => Math.max(MIN_FONT_SIZE, size - 1))}>A−</button>
@@ -245,11 +264,42 @@ function App({ initialTheme, initialFontSize }: AppProps) {
           <div className="tab-strip" role="tablist" aria-label="Compiler output views">
             {tabs.map((tab) => <button key={tab.id} id={`tab-${tab.id.replaceAll(' ', '-')}`} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls="compiler-panel" className={`output-tab${activeTab === tab.id ? ' is-active' : ''}`} onClick={() => selectTab(tab.id)}>{tab.id}</button>)}
           </div>
-          <div className="result-toolbar"><span className="result-mode">{activeMode}</span><span className="result-meta">{loadingTab === activeTab ? 'Running compiler…' : result ? `Exit code ${result.exitCode ?? 'unavailable'}` : 'Run a phase to see its output'}</span></div>
+          <div className="result-toolbar"><span className="result-mode">{activeTab === 'Run' ? '--exe + run' : activeMode}</span><span className="result-meta">{loadingTab === activeTab ? (activeTab === 'Run' ? 'Compiling and running…' : 'Running compiler…') : result ? `Exit code ${result.exitCode ?? 'unavailable'}` : 'Run a phase to see its output'}</span></div>
+          {activeTab === 'Run' && (
+            <div className="program-input-box">
+              <div className="program-input-header">
+                <label className="program-input-label" htmlFor="program-stdin">Program Input (stdin)</label>
+                <div className="program-input-actions">
+                  <span className="program-input-hint">Passed to std::cin · Ctrl+Enter to run</span>
+                  {programInput && (
+                    <button type="button" className="program-input-clear" onClick={() => setProgramInput('')}>Clear</button>
+                  )}
+                  <button type="button" className="program-run-inline" disabled={loadingTab !== null} onClick={runProgram}>
+                    {loadingTab === 'Run' ? 'Running…' : 'Run'}
+                  </button>
+                </div>
+              </div>
+              <textarea
+                id="program-stdin"
+                className="program-input-textarea"
+                rows={4}
+                value={programInput}
+                onChange={(event) => setProgramInput(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && loadingTab === null) {
+                    event.preventDefault();
+                    runProgram();
+                  }
+                }}
+                placeholder="Enter input values for std::cin (e.g. 21 or 10 20)"
+                spellCheck={false}
+              />
+            </div>
+          )}
           <div className="result-pane" id="compiler-panel" role="tabpanel" aria-labelledby={`tab-${activeTab.replaceAll(' ', '-')}`} aria-live="polite">
-            {loadingTab === activeTab ? <div className="result-placeholder"><span className="loading-ring" /><strong>Compiling source</strong><span>Waiting for the C++ frontend…</span></div>
-              : result ? <pre className="compiler-result">{[result.stdout, result.stderr].filter(Boolean).join(result.stdout && result.stderr ? '\n' : '') || result.status}</pre>
-                : <div className="result-placeholder"><span className="result-glyph">&lt;/&gt;</span><strong>{activeTab}</strong><span>Select a view to run this compiler phase.</span></div>}
+            {loadingTab === activeTab ? <div className="result-placeholder"><span className="loading-ring" /><strong>{activeTab === 'Run' ? 'Running program' : 'Compiling source'}</strong><span>{activeTab === 'Run' ? 'Building executable and feeding stdin…' : 'Waiting for the C++ frontend…'}</span></div>
+              : result ? <pre className="compiler-result">{combinedOutput || (result.status === 'success' && activeTab === 'Run' ? '(program finished with no output)' : result.status)}</pre>
+                : <div className="result-placeholder"><span className="result-glyph">&lt;/&gt;</span><strong>{activeTab}</strong><span>{activeTab === 'Run' ? 'Enter optional stdin input above and click Run.' : 'Select a view to run this compiler phase.'}</span></div>}
           </div>
           <div className="output-footer"><span className={`connection-dot${apiConnected ? ' is-connected' : ''}`} /><span>{apiConnected ? 'Connected to OptiQ C++ compiler' : apiBase ? `Waiting for compiler API at ${apiBase}` : 'Waiting for compiler API — start the server or add ?api=http://localhost:3001'}</span><span className="footer-spacer" />{result && <span>{result.status === 'success' ? 'SUCCESS' : result.status.toUpperCase()}</span>}</div>
         </section>
